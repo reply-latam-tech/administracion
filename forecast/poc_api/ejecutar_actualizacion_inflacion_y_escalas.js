@@ -69,7 +69,8 @@ const MONTHLY_SELLERS = [
   484050606,   // Pinturas Online
   3693335392,  // Forbasse
   901000002,   // Granix
-  1980619742   // Zaz
+  1980619742,  // Zaz
+  685551699    // Cachafaz (desde nov 2026)
 ];
 
 // Sellers trimestrales ARS
