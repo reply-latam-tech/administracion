@@ -158,6 +158,11 @@ function getSellerBusinessRules(sId: number | string, seller: any, escalaMoneda?
     monedaCobro = 'ARS';
     reglaLiquidacion = 'Ventas brutas en Mercado Libre Argentina cruzadas con escala comercial en ARS con actualización mensual por inflación oficial (REM). Descuentos comerciales pactados excepcionalmente por única vez: 50% en Agosto 2026, 70% en Septiembre 2026 y 50% en Octubre 2026. A partir de Noviembre 2026 rige la escala completa sin descuento.';
     metodoActualizacion = 'Indexación mensual por inflación oficial (REM). Descuentos puntuales: 50% Ago/26, 70% Sep/26, 50% Oct/26.';
+  } else if (sid === '425901767' || sName.includes('espumeria') || sName.includes('espumería')) {
+    // La Espumería Argentina
+    monedaCobro = 'ARS';
+    reglaLiquidacion = 'Ventas brutas en Mercado Libre Argentina cruzadas con escala comercial en ARS con actualización mensual por inflación oficial (REM). Descuento comercial pactado del 35% sobre el monto del servicio facturado para los meses de Noviembre 2026, Diciembre 2026, Enero 2027 y Febrero 2027. A partir de Marzo 2027 rige la escala completa sin descuento. Cobro en ARS + Botmaker + 21% IVA.';
+    metodoActualizacion = 'Indexación mensual por inflación oficial (REM). Descuento del 35% sobre servicio en Nov/26, Dic/26, Ene/27 y Feb/27.';
   } else if (['942368053', '977559914', '962651791', '919428720', '978106559', '936492429'].includes(sid) || (sName.includes('newsan') && (p === 'CL' || p === 'CHL'))) {
     // Newsan Chile Multicanal (6 Cuentas)
     monedaCobro = 'USD';

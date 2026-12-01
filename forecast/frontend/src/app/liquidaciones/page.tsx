@@ -1397,25 +1397,40 @@ function MetasFacturacionContent() {
         ivaVal = Math.round((montoServicio - subtotalVal) * 100) / 100;
       }
 
-      // 6. Regla comercial oficial para Violetta Cosméticos (seller_id 1397861779):
-      // - Descuentos comerciales excepcionales por única vez:
-      //   * Agosto 2026: 50%
-      //   * Septiembre 2026: 70%
-      //   * Octubre 2026: 50%
-      const isVioletta = sId === '1397861779' || sName.toLowerCase().includes('violetta');
-      if (isVioletta) {
-        let discountRate = 0;
-        if (mKey === '2026-08') discountRate = 0.50;
-        else if (mKey === '2026-09') discountRate = 0.70;
-        else if (mKey === '2026-10') discountRate = 0.50;
+      // 6. Descuentos comerciales puntuales por mes ('YYYY-MM' -> porcentaje sobre Monto Servicio):
+      // Se definen mes por mes explícitamente para permitir variar % o activar/desactivar por período.
+      const MONTHLY_COMMERCIAL_DISCOUNTS: Record<string, Record<string, number>> = {
+        // Violetta Cosméticos (seller_id 1397861779)
+        '1397861779': {
+          '2026-08': 0.50,
+          '2026-09': 0.70,
+          '2026-10': 0.50,
+        },
+        // La Espumería (seller_id 425901767): 35% sobre monto del servicio de Nov 2026 a Feb 2027
+        '425901767': {
+          '2026-11': 0.35,
+          '2026-12': 0.35,
+          '2027-01': 0.35,
+          '2027-02': 0.35,
+        },
+      };
 
-        if (discountRate > 0) {
-          const subtotalBruto = montoServicio;
-          descuentoVal = Math.round(subtotalBruto * discountRate * 100) / 100;
-          subtotalVal = Math.round(((subtotalBruto - descuentoVal) + botmakerVal) * 100) / 100;
-          ivaVal = Math.round(subtotalVal * 0.21 * 100) / 100;
-          totalVal = Math.round((subtotalVal + ivaVal) * 100) / 100;
-        }
+      const discountSellerKey =
+        MONTHLY_COMMERCIAL_DISCOUNTS[sId]
+          ? sId
+          : sName.toLowerCase().includes('violetta')
+          ? '1397861779'
+          : (sName.toLowerCase().includes('espumeria') || sName.toLowerCase().includes('espumería'))
+          ? '425901767'
+          : null;
+
+      const monthlyDiscountRate = discountSellerKey ? (MONTHLY_COMMERCIAL_DISCOUNTS[discountSellerKey]?.[mKey] || 0) : 0;
+      if (monthlyDiscountRate > 0) {
+        const subtotalBruto = montoServicio;
+        descuentoVal = Math.round(subtotalBruto * monthlyDiscountRate * 100) / 100;
+        subtotalVal = Math.round(((subtotalBruto - descuentoVal) + botmakerVal) * 100) / 100;
+        ivaVal = Math.round(subtotalVal * 0.21 * 100) / 100;
+        totalVal = Math.round((subtotalVal + ivaVal) * 100) / 100;
       }
 
       // 7. Regla comercial oficial para Soda Stream Argentina (seller_id 430009374 - Soda Stream ML + Web + Botmaker):
