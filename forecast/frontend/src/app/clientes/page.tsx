@@ -48,6 +48,11 @@ const KNOWN_LIFECYCLE_DATES: Record<string, { fecha_ingreso?: string; fecha_egre
     fecha_egreso: '2026-09-30',
     estado: false,
     motivo: 'Baja del cliente al 30 de septiembre de 2026 (último día activo)'
+  },
+  '26458937': {
+    fecha_egreso: '2026-11-03',
+    estado: false,
+    motivo: 'Baja de Cliente. 03/11/2026 último día activo (no se factura noviembre 2026)'
   }
 };
 

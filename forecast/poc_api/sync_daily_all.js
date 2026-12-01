@@ -148,7 +148,7 @@ async function insertOrders(orders) {
 }
 
 async function getActiveSellers() {
-    const res = await fetch(SUPABASE_URL + '/rest/v1/dim_sellers?select=id_seller,nombre_seller', {
+    const res = await fetch(SUPABASE_URL + '/rest/v1/dim_sellers?select=id_seller,nombre_seller&estado=eq.true', {
         headers: {
             'apikey': SUPABASE_KEY,
             'Authorization': 'Bearer ' + SUPABASE_KEY

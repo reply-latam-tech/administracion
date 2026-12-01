@@ -222,7 +222,8 @@ export default function BotmakerPage() {
       let status: 'COBRADO' | 'EXENTO' | 'EXTERIOR_USD' | 'SIN_CONSUMO' = 'SIN_CONSUMO';
 
       if (baseFee > 0) {
-        if (!acc.cobrarBotmaker) {
+        const isGeatBaja = (pId === 'geat' || acc.sellerId === 26458937) && c.periodo >= '2026-11-01';
+        if (!acc.cobrarBotmaker || isGeatBaja) {
           status = 'EXENTO';
           feeReply = 0;
         } else if (acc.country !== 'AR') {

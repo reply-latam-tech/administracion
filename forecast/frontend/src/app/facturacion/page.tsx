@@ -425,9 +425,10 @@ export default function FacturacionPage() {
       const sid = String(s.id_seller);
       const isTrademedical = sid === '983474076' || s.nombre_seller?.toLowerCase().includes('trademedical');
       const isAbarka = sid === '173637868' || s.nombre_seller?.toLowerCase().includes('abarka');
+      const isGeat = sid === '26458937' || s.nombre_seller?.toLowerCase() === 'geat';
       const fechaIngreso = s.fecha_ingreso || (isTrademedical ? '2026-08-01' : isAbarka ? '2026-07-01' : null);
-      const fechaEgreso = s.fecha_egreso || (isTrademedical || isAbarka ? '2026-09-30' : null);
-      const isBaja = s.estado === false || isTrademedical || isAbarka || (!!fechaEgreso && new Date(fechaEgreso + 'T23:59:59') <= new Date());
+      const fechaEgreso = s.fecha_egreso || (isGeat ? '2026-11-03' : (isTrademedical || isAbarka ? '2026-09-30' : null));
+      const isBaja = s.estado === false || isTrademedical || isAbarka || isGeat || (!!fechaEgreso && new Date(fechaEgreso + 'T23:59:59') <= new Date());
 
       sellersMap[s.id_seller] = {
         id: s.id_seller,

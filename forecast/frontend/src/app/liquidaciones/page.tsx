@@ -387,7 +387,8 @@ function MetasFacturacionContent() {
 
           const isTrademedical = String(s.id_seller) === '983474076' || s.nombre_seller?.toLowerCase().includes('trademedical');
           const isAbarka = String(s.id_seller) === '173637868' || s.nombre_seller?.toLowerCase().includes('abarka');
-          const isBaja = s.estado === false || isTrademedical || isAbarka;
+          const isGeat = String(s.id_seller) === '26458937' || s.nombre_seller?.toLowerCase() === 'geat';
+          const isBaja = s.estado === false || isTrademedical || isAbarka || isGeat;
 
           sellersMeta[s.id_seller] = {
             code: countryCode,
