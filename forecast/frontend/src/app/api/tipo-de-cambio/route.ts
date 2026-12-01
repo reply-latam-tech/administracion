@@ -26,7 +26,7 @@ export interface TipoCambioRow {
   updated_at?: string;
 }
 
-// 45 Períodos Base Oficiales (2024-01 a 2027-09)
+// 46 Períodos Base Oficiales (2024-01 a 2027-10)
 const BASE_RATES: TipoCambioRow[] = [
   // 2024 Reales
   { periodo: '2024-01-01', ars: null,    mxn: 17.16, pen: null, clp: null,   cop: null,    moneda_base: 'USD', estado: 'REAL' },
@@ -77,6 +77,7 @@ const BASE_RATES: TipoCambioRow[] = [
   { periodo: '2027-07-01', ars: 1820.00, mxn: 18.75, pen: 3.41, clp: 1010.00, cop: 3470.00, moneda_base: 'USD', estado: 'PROYECTADO' },
   { periodo: '2027-08-01', ars: 1845.00, mxn: 18.82, pen: 3.41, clp: 1014.00, cop: 3485.00, moneda_base: 'USD', estado: 'PROYECTADO' },
   { periodo: '2027-09-01', ars: 1870.00, mxn: 18.90, pen: 3.42, clp: 1018.00, cop: 3500.00, moneda_base: 'USD', estado: 'PROYECTADO' },
+  { periodo: '2027-10-01', ars: 1895.00, mxn: 18.97, pen: 3.43, clp: 1022.00, cop: 3515.00, moneda_base: 'USD', estado: 'PROYECTADO' },
 ];
 
 export async function GET() {

@@ -258,6 +258,7 @@ export default function EscalasPage() {
               '2027-07': { tipo: 'PORCENTUAL', alicuota: 0.0244, subtotal: 2095.52 },
               '2027-08': { tipo: 'PORCENTUAL', alicuota: 0.0244, subtotal: 2166.62 },
               '2027-09': { tipo: 'PORCENTUAL', alicuota: 0.0228, subtotal: 2282.10 },
+              '2027-10': { tipo: 'PORCENTUAL', alicuota: 0.0228, subtotal: 2266.66 },
             };
             if (naturaMap[pKey]) {
               tipo_cargo = naturaMap[pKey].tipo;
@@ -280,7 +281,7 @@ export default function EscalasPage() {
               '2026-09': 3312.84, '2026-10': 3182.99, '2026-11': 3340.00, '2026-12': 3360.00,
               '2027-01': 3375.00, '2027-02': 3390.00, '2027-03': 3410.00, '2027-04': 3425.00,
               '2027-05': 3440.00, '2027-06': 3455.00, '2027-07': 3470.00, '2027-08': 3485.00,
-              '2027-09': 3500.00
+              '2027-09': 3500.00, '2027-10': 3515.00
             };
             const currentTc = (pKey && tcCopMap[pKey]) || 3350.0;
             const factVal = Number(row.valor_facturado) || 0;
@@ -303,7 +304,7 @@ export default function EscalasPage() {
               '2026-11': 3340.00, '2026-12': 3360.00, '2027-01': 3375.00,
               '2027-02': 3390.00, '2027-03': 3410.00, '2027-04': 3425.00,
               '2027-05': 3440.00, '2027-06': 3455.00, '2027-07': 3470.00,
-              '2027-08': 3485.00, '2027-09': 3500.00
+              '2027-08': 3485.00, '2027-09': 3500.00, '2027-10': 3515.00
             };
             const currentTc = (pKey && tcCopMap[pKey]) || 3350.0;
             const factVal = Number(row.valor_facturado) || 0;
@@ -359,7 +360,7 @@ export default function EscalasPage() {
               '2026-11': 3340.00, '2026-12': 3360.00, '2027-01': 3375.00,
               '2027-02': 3390.00, '2027-03': 3410.00, '2027-04': 3425.00,
               '2027-05': 3440.00, '2027-06': 3455.00, '2027-07': 3470.00,
-              '2027-08': 3485.00, '2027-09': 3500.00
+              '2027-08': 3485.00, '2027-09': 3500.00, '2027-10': 3515.00
             };
             const currentTc = (pKey && tcCopMap[pKey]) || 3350.0;
             const factVal = Number(row.valor_facturado) || 0;
@@ -463,7 +464,7 @@ export default function EscalasPage() {
               '2026-11': 18.18, '2026-12': 18.25, '2027-01': 18.32,
               '2027-02': 18.38, '2027-03': 18.45, '2027-04': 18.52,
               '2027-05': 18.58, '2027-06': 18.65, '2027-07': 18.72,
-              '2027-08': 18.80, '2027-09': 18.90
+              '2027-08': 18.80, '2027-09': 18.90, '2027-10': 18.97
             };
             const currentTc = (pKey && tcMxnMap[pKey]) || 18.12;
             const factVal = Number(row.valor_facturado) || 0;

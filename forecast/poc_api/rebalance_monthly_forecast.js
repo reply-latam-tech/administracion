@@ -185,12 +185,22 @@ async function main() {
         }
 
         if (proyeccionesFuturas.length > 0) {
-            // Upsert en public.facturacion
+            // Eliminar proyecciones futuras previas de este seller para evitar duplicados (no hay unique constraint en seller_id+periodo)
+            const delRes = await fetch(
+                `${SUPABASE_URL}/rest/v1/facturacion?seller_id=eq.${sellerId}&periodo=gt.${currentPeriod}&estado=eq.PROYECTADO`,
+                { method: 'DELETE', headers }
+            );
+            if (!delRes.ok) {
+                console.error(`    ❌ Error limpiando proyecciones previas de ${sellerId}:`, await delRes.text());
+                continue;
+            }
+
+            // Insertar las nuevas proyecciones limpias en public.facturacion
             const upsertRes = await fetch(`${SUPABASE_URL}/rest/v1/facturacion`, {
                 method: 'POST',
                 headers: {
                     ...headers,
-                    'Prefer': 'resolution=merge-duplicates'
+                    'Prefer': 'return=minimal'
                 },
                 body: JSON.stringify(proyeccionesFuturas)
             });
