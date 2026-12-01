@@ -131,17 +131,19 @@ export default function EscalasPage() {
         return { data: allLiqs };
       };
 
-      // Fetch liquidaciones to highlight applied tiers y facturación consolidada de Newsan ML, Grupo Axo y Soda Stream Web
+      // Fetch liquidaciones to highlight applied tiers y facturación consolidada de Newsan ML, Grupo Axo, Jansport & Herschel y Soda Stream Web
       const [{ data: liqData }, { data: factNewsanData }, { data: metricasAxoData }, { data: metricasSodaData }] = await Promise.all([
         fetchAllLiquidaciones(),
-        supabase.from('facturacion').select('seller_id, periodo, valor_facturado').in('seller_id', [256189964, 308973138, 256324891, 765606810, 938333830, 550082876, 998163061]),
+        supabase.from('facturacion').select('seller_id, periodo, valor_facturado').in('seller_id', [256189964, 308973138, 256324891, 765606810, 938333830, 550082876, 998163061, 514936764, 995468506]),
         supabase.from('fact_metricas_operativas').select('*').eq('id_cliente', 18).eq('tipo_metrica', 'CREDITOS'),
         supabase.from('fact_metricas_operativas').select('*').eq('seller_id', 978681369).eq('tipo_metrica', 'SESIONES')
       ]);
 
       const newsanTotalMap: Record<string, number> = {};
       const axoTotalMap: Record<string, number> = {};
+      const jansportTotalMap: Record<string, number> = {};
       const axoIds = ['765606810', '938333830', '550082876', '998163061'];
+      const jansportIds = ['514936764', '995468506'];
       if (factNewsanData) {
         factNewsanData.forEach((f: any) => {
           const p = f.periodo;
@@ -151,6 +153,9 @@ export default function EscalasPage() {
           }
           if (axoIds.includes(sId)) {
             axoTotalMap[p] = (axoTotalMap[p] || 0) + (Number(f.valor_facturado) || 0);
+          }
+          if (jansportIds.includes(sId)) {
+            jansportTotalMap[p] = (jansportTotalMap[p] || 0) + (Number(f.valor_facturado) || 0);
           }
         });
       }
@@ -196,6 +201,36 @@ export default function EscalasPage() {
             tipo_cargo = appliedCargo;
             alicuota = bestAlic;
             subtotal_mercado_libre = Math.round(totML * (bestAlic || 0.0031));
+          }
+
+          // Soporte para Jansport & Herschel Consolidado (seller_id 514936764 + 995468506)
+          if (String(row.seller_id) === '514936764') {
+            const totJH = jansportTotalMap[row.periodo] || Number(row.valor_facturado) || 0;
+            valor_facturado = totJH;
+            const periodEscalas = allEscalas
+              .filter((e: any) => String(e.seller_id) === '514936764' && e.periodo === row.periodo)
+              .sort((a: any, b: any) => Number(b.monto_objetivo) - Number(a.monto_objetivo));
+
+            const minEsc = periodEscalas.find((e: any) => e.tipo_cargo === 'MINIMO');
+            const minVal = Number(minEsc?.monto_objetivo) || 0;
+            let bestAlic = 0;
+            let appliedCargo = 'MINIMO';
+            let subCalc = minVal;
+
+            for (const esc of periodEscalas) {
+              if (esc.tipo_cargo === 'PORCENTUAL' && totJH >= Number(esc.monto_objetivo)) {
+                const pctFee = Math.round(totJH * Number(esc.alicuota) * 100) / 100;
+                if (pctFee >= minVal) {
+                  bestAlic = Number(esc.alicuota);
+                  appliedCargo = 'PORCENTUAL';
+                  subCalc = pctFee;
+                }
+                break;
+              }
+            }
+            tipo_cargo = appliedCargo;
+            alicuota = bestAlic;
+            subtotal_mercado_libre = subCalc;
           }
 
           // Soporte para cálculo exacto en USD de Natura Colombia (seller_id 941943480 / 2451996780)
@@ -584,6 +619,8 @@ export default function EscalasPage() {
               ? 'Newsan (Mercado Libre - Consolidado Total)' 
               : String(sId) === '550082876'
               ? 'Grupo Axo (Consolidado México - CK y TH)'
+              : String(sId) === '514936764'
+              ? 'Jansport & Herschel (Consolidado)'
               : (sellersMap[sId] || `Seller ${sId}`),
             pais: row.pais,
             moneda: row.moneda,
@@ -1052,7 +1089,7 @@ export default function EscalasPage() {
                               <div className="font-semibold mb-1.5 text-gray-200">{row.sellerName} <span className="text-gray-400 font-normal">| {m}</span></div>
                               <div className="flex justify-between mt-2">
                                 <span className="text-gray-400">
-                                  {String(row.sellerId) === '256189964' || String(row.sellerId) === '550082876' ? 'Facturación Consolidada:' : 'Facturación:'}
+                                  {String(row.sellerId) === '256189964' || String(row.sellerId) === '550082876' || String(row.sellerId) === '514936764' ? 'Facturación Consolidada:' : 'Facturación:'}
                                 </span>
                                 <span className="font-medium">{formatCurrency(liq.valor_facturado, row.sellerName.includes('Colombia') ? 'COP' : row.moneda)}</span>
                               </div>

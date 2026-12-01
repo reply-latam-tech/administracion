@@ -183,6 +183,16 @@ function getSellerBusinessRules(sId: number | string, seller: any, escalaMoneda?
     monedaCobro = 'ARS';
     reglaLiquidacion = 'Subcuenta operativa de Newsan en Mercado Libre. Su facturación se reporta de forma individual en el módulo de ventas pero se consolida dentro de Newsan ML para el cálculo de la escala conjunta.';
     metodoActualizacion = 'Consolidada en Newsan ML.';
+  } else if (sid === '514936764') {
+    // Jansport & Herschel Consolidado Argentina
+    monedaCobro = 'ARS';
+    reglaLiquidacion = 'Facturación consolidada en Mercado Libre Argentina (Jansport + Herschel). Se cruza contra escala comercial en ARS iniciada en Febrero 2026 (Mínimo base $2.475.000 hasta $45M; alícuotas progresivas del 5,50% al 2,00%). Actualización trimestral por IPC en Abril, Julio, Octubre y Enero. Sin cobro de Botmaker. Facturación en ARS + 21% IVA.';
+    metodoActualizacion = 'Ajuste trimestral por IPC (Abril, Julio, Octubre y Enero). Sin Botmaker.';
+  } else if (sid === '995468506') {
+    // Herschel Argentina (subcuenta consolidada con Jansport)
+    monedaCobro = 'ARS';
+    reglaLiquidacion = 'Subcuenta operativa consolidada con Jansport Argentina (Jansport & Herschel). Sus ventas brutas en Mercado Libre se reportan individualmente en Ventas/GMV pero se consolidan en la escala conjunta de Jansport & Herschel para la liquidación. Sin cobro de Botmaker.';
+    metodoActualizacion = 'Consolidada en Jansport & Herschel (ajuste trimestral Abr/Jul/Oct/Ene).';
   } else if (sid === '989595440') {
     // Newsan Tienda Web
     monedaCobro = 'ARS';

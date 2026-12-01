@@ -77,7 +77,8 @@ const MONTHLY_SELLERS = [
 const QUARTERLY_SELLERS = [
   447463711,   // Dapsa
   256189964,   // Newsan ML
-  989595440    // Newsan Tienda Web
+  989595440,   // Newsan Tienda Web
+  514936764    // Jansport & Herschel
 ];
 
 // Soda Stream

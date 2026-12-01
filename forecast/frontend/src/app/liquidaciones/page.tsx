@@ -202,6 +202,7 @@ function MetasFacturacionContent() {
   const [newsanChileExpanded, setNewsanChileExpanded] = useState<boolean>(true);
   const [evacolExpanded, setEvacolExpanded] = useState<boolean>(true);
   const [newsanEscalas, setNewsanEscalas] = useState<any[]>([]);
+  const [jansportEscalas, setJansportEscalas] = useState<any[]>([]);
 
   // 1. Cargar datos de Supabase
   useEffect(() => {
@@ -239,7 +240,7 @@ function MetasFacturacionContent() {
         return { data: allLiqs, error: liqError };
       };
 
-      const [liqsRes, sellersRes, metricasRes, facturacionSubRes, escalasNewsanRes, metricasAxoRes, sodaMetricasRes, sodaEscalasRes] = await Promise.all([
+      const [liqsRes, sellersRes, metricasRes, facturacionSubRes, escalasNewsanRes, escalasJansportRes, metricasAxoRes, sodaMetricasRes, sodaEscalasRes] = await Promise.all([
         fetchAllLiquidaciones(),
         supabase
           .from('dim_sellers')
@@ -253,12 +254,17 @@ function MetasFacturacionContent() {
         supabase
           .from('facturacion')
           .select('*')
-          .in('seller_id', [256189964, 308973138, 256324891, 942368053, 977559914, 962651791, 919428720, 978106559, 936492429, 765606810, 938333830, 550082876, 998163061, 2539005925, 2539005926])
+          .in('seller_id', [256189964, 308973138, 256324891, 942368053, 977559914, 962651791, 919428720, 978106559, 936492429, 765606810, 938333830, 550082876, 998163061, 2539005925, 2539005926, 514936764, 995468506])
           .limit(5000),
         supabase
           .from('dim_escalas')
           .select('*')
           .eq('seller_id', 256189964)
+          .order('monto_objetivo', { ascending: false }),
+        supabase
+          .from('dim_escalas')
+          .select('*')
+          .eq('seller_id', 514936764)
           .order('monto_objetivo', { ascending: false }),
         supabase
           .from('fact_metricas_operativas')
@@ -279,6 +285,9 @@ function MetasFacturacionContent() {
 
       if (escalasNewsanRes?.data) {
         setNewsanEscalas(escalasNewsanRes.data);
+      }
+      if (escalasJansportRes?.data) {
+        setJansportEscalas(escalasJansportRes.data);
       }
 
       if (liqsRes.error) {
@@ -752,6 +761,8 @@ function MetasFacturacionContent() {
       let sName = row.nombre_seller;
       if (sId === '430009374') {
         sName = 'Soda Stream';
+      } else if (sId === '514936764') {
+        sName = 'Jansport & Herschel';
       }
       const meta = sellersMap[sId] || {
         code: 'AR',
@@ -915,6 +926,41 @@ function MetasFacturacionContent() {
         ivaVal = Math.round(subtotalVal * 0.21 * 100) / 100;
         totalVal = subtotalVal + ivaVal;
         feeVal = bestAlic;
+      }
+
+      // Soporte para Jansport & Herschel Consolidado (seller_id 514936764 + 995468506)
+      // Facturación Consolidada ML = Jansport Argentina + Herschel Argentina
+      // Escala comercial trimestral (Abr/Jul/Oct/Ene) iniciada en Feb 2026. Sin cobro de Botmaker.
+      if (sId === '514936764') {
+        const jansportVal = newsanSubAccounts['514936764']?.[mKey] ?? factVal;
+        const herschelVal = newsanSubAccounts['995468506']?.[mKey] || 0;
+        const totJH = jansportVal + herschelVal;
+        factVal = totJH;
+
+        const periodStr = `${mKey}-01`;
+        const tramos = jansportEscalas.filter((e: any) => e.periodo === periodStr);
+        const minEsc = tramos.find((e: any) => e.tipo_cargo === 'MINIMO');
+        const minVal = Number(minEsc?.monto_objetivo) || montoServicio;
+
+        let appliedFee: any = 'MÍNIMO';
+        let calcSrv = minVal;
+
+        for (const t of tramos) {
+          if (t.tipo_cargo === 'PORCENTUAL' && totJH >= Number(t.monto_objetivo)) {
+            const pctFee = Math.round(totJH * Number(t.alicuota) * 100) / 100;
+            if (pctFee >= minVal) {
+              appliedFee = Number(t.alicuota);
+              calcSrv = pctFee;
+            }
+            break;
+          }
+        }
+
+        montoServicio = calcSrv;
+        subtotalVal = montoServicio;
+        ivaVal = Math.round(subtotalVal * 0.21 * 100) / 100;
+        totalVal = Math.round((subtotalVal + ivaVal) * 100) / 100;
+        feeVal = appliedFee;
       }
 
 
@@ -1326,7 +1372,7 @@ function MetasFacturacionContent() {
       } else {
         // Cuentas locales de Argentina (ARS):
         if (mKey >= '2026-10') {
-          if (isCafeMartinez || isPinturasOnline || isAlmaNativa) {
+          if (isCafeMartinez || isPinturasOnline || isAlmaNativa || sId === '514936764') {
             botmakerVal = 0;
           } else if (isForbasse && mKey === '2026-10') {
             // Forbasse Octubre 2026: Facturar exactamente $206.750
@@ -1340,7 +1386,7 @@ function MetasFacturacionContent() {
             }
           }
         } else if (mKey < '2026-10') {
-          if (isCafeMartinez || isPinturasOnline || isAlmaNativa) {
+          if (isCafeMartinez || isPinturasOnline || isAlmaNativa || sId === '514936764') {
             botmakerVal = 0;
           }
         }
@@ -1717,7 +1763,7 @@ function MetasFacturacionContent() {
     };
 
     return countriesMap;
-  }, [rawLiquidaciones, sellersMap, currencyView, newsanSubAccounts, newsanEscalas, monthsList, axoCredits, sodaEscalas, sodaMetricas]);
+  }, [rawLiquidaciones, sellersMap, currencyView, newsanSubAccounts, newsanEscalas, jansportEscalas, monthsList, axoCredits, sodaEscalas, sodaMetricas]);
 
   // Obtener el cliente seleccionado si existe
   const selectedSellerObj = useMemo(() => {

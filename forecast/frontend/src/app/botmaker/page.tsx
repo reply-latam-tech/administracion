@@ -181,7 +181,7 @@ export default function BotmakerPage() {
         // Reglas comerciales de exención
         let cobrarBotmaker = seller ? seller.cobrar_botmaker : true;
         const normName = accountName.toLowerCase();
-        if (normName.includes('cafe martinez') || normName.includes('pinturas online') || normName.includes('alma nativa')) {
+        if (normName.includes('cafe martinez') || normName.includes('pinturas online') || normName.includes('alma nativa') || normName.includes('jansport') || normName.includes('herschel')) {
           cobrarBotmaker = false;
         }
 
@@ -527,7 +527,7 @@ export default function BotmakerPage() {
             {periodKPIs.cuentasExentas} Clientes
           </div>
           <div className="text-[11px] text-purple-600/80 mt-1">
-            Café Martínez, Pinturas Online, Alma Nativa
+            Café Martínez, Pinturas Online, Alma Nativa, Jansport &amp; Herschel
           </div>
         </div>
       </div>
@@ -1102,6 +1102,7 @@ export default function BotmakerPage() {
                   <li><strong>Café Martínez</strong> (`cobrar_botmaker = false`)</li>
                   <li><strong>Pinturas Online</strong> (`cobrar_botmaker = false`)</li>
                   <li><strong>Alma Nativa Argentina</strong> (`cobrar_botmaker = false`)</li>
+                  <li><strong>Jansport &amp; Herschel</strong> (`cobrar_botmaker = false`)</li>
                 </ul>
               </div>
 
