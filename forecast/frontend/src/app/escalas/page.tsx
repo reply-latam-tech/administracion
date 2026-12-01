@@ -993,8 +993,10 @@ export default function EscalasPage() {
                       let arrowDownClass = "text-red-500";
 
                       if (isApplied) {
-                        // Es la escala que se usó para facturar (o para proyectar)
-                        if (isLiqProjected) {
+                        // Es la escala que se usó para facturar (o para proyectar).
+                        // Se muestra en azul si la escala ya está ajustada con inflación real (estado REAL),
+                        // aunque el GMV del mes aún sea proyectado; y en naranja si la escala es proyectada.
+                        if (isScaleProjected) {
                           cellClass = "bg-orange-50/60 ring-1 ring-inset ring-orange-300";
                           alicuotaClass = "bg-orange-500 text-white";
                           montoClass = "text-orange-900";
