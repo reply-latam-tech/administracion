@@ -247,7 +247,7 @@ export default function EscalasPage() {
               '2026-09': { tipo: 'PORCENTUAL', alicuota: 0.0228, subtotal: 2108.48 },
               // 12 Meses Proyectados (cruce Facturación COP proyectada / TC proyectado -> Escala USD)
               '2026-10': { tipo: 'PORCENTUAL', alicuota: 0.0228, subtotal: 2406.82 },
-              '2026-11': { tipo: 'PORCENTUAL', alicuota: 0.0228, subtotal: 2170.76 },
+              '2026-11': { tipo: 'PORCENTUAL', alicuota: 0.0195, subtotal: 2760.93 },
               '2026-12': { tipo: 'PORCENTUAL', alicuota: 0.0228, subtotal: 2588.12 },
               '2027-01': { tipo: 'PORCENTUAL', alicuota: 0.0276, subtotal: 1617.70 },
               '2027-02': { tipo: 'PORCENTUAL', alicuota: 0.0276, subtotal: 1749.13 },

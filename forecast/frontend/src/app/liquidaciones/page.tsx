@@ -849,7 +849,7 @@ function MetasFacturacionContent() {
           '2026-09': { fee: 2108.48, alicuota: 0.0228 },
           // 12 Meses Proyectados (cruce Facturación COP proyectada / TC proyectado -> Escala USD)
           '2026-10': { fee: 2406.82, alicuota: 0.0228 },
-          '2026-11': { fee: 2170.76, alicuota: 0.0228 },
+          '2026-11': { fee: 2760.93, alicuota: 0.0195 }, // Real Nov 26: COP 472.897.402 / 3.340 = USD 141.586,05 * 1,95%
           '2026-12': { fee: 2588.12, alicuota: 0.0228 },
           '2027-01': { fee: 1617.70, alicuota: 0.0276 },
           '2027-02': { fee: 1749.13, alicuota: 0.0276 },
