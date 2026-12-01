@@ -132,7 +132,7 @@ export default function BotmakerPage() {
       setLoading(true);
       try {
         const [consumosRes, sellersRes] = await Promise.all([
-          supabase.from('botmaker_consumos').select('*').order('periodo', { ascending: false }),
+          supabase.from('botmaker_consumos').select('*').order('periodo', { ascending: true }),
           supabase.from('dim_sellers').select('id_seller,nombre_seller,pais,codigo_pais,moneda,cobrar_botmaker')
         ]);
 
@@ -151,11 +151,11 @@ export default function BotmakerPage() {
     loadData();
   }, []);
 
-  // Lista de períodos ordenados cronológicamente
+  // Lista de períodos ordenados cronológicamente (ascendente)
   const availablePeriods = useMemo(() => {
     const pSet = new Set<string>();
     consumos.forEach(c => pSet.add(c.periodo));
-    return Array.from(pSet).sort((a, b) => b.localeCompare(a));
+    return Array.from(pSet).sort((a, b) => a.localeCompare(b));
   }, [consumos]);
 
   // Mapa de sellers
