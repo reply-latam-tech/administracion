@@ -3,6 +3,10 @@
  * Cotizaciones oficiales de Reply frente a USD (moneda base)
  */
 
+export type RateEstado = 'REAL' | 'PROYECTADO';
+export type PeriodEstado = 'REAL' | 'PROYECTADO' | 'PARCIAL';
+export type CurrencyKeyBase = 'ars' | 'cop' | 'clp' | 'mxn' | 'pen';
+
 export interface ExchangeRateRow {
   periodo: string; // 'YYYY-MM-DD' o 'YYYY-MM'
   ars: number | null;
@@ -11,12 +15,13 @@ export interface ExchangeRateRow {
   mxn: number | null;
   pen: number | null;
   usd: number;
-  estado?: 'REAL' | 'PROYECTADO';
+  estado?: PeriodEstado;
+  estados_moneda?: Partial<Record<CurrencyKeyBase, RateEstado>>;
   updated_by?: string;
   updated_at?: string;
 }
 
-// Matriz oficial histórica (2024 a 2027-09)
+// Matriz oficial histórica (2024 a 2027-10)
 export const EXCHANGE_RATES: ExchangeRateRow[] = [
   // 2024
   { periodo: '2024-01-01', ars: null,    cop: null,    clp: null,    mxn: 17.16, pen: null, usd: 1.0, estado: 'REAL' },
@@ -70,6 +75,7 @@ export const EXCHANGE_RATES: ExchangeRateRow[] = [
   { periodo: '2027-07-01', ars: 1820.0, cop: 3470.0, clp: 1010.0, mxn: 18.75, pen: 3.41, usd: 1.0, estado: 'PROYECTADO' },
   { periodo: '2027-08-01', ars: 1845.0, cop: 3485.0, clp: 1014.0, mxn: 18.82, pen: 3.41, usd: 1.0, estado: 'PROYECTADO' },
   { periodo: '2027-09-01', ars: 1870.0, cop: 3500.0, clp: 1018.0, mxn: 18.90, pen: 3.42, usd: 1.0, estado: 'PROYECTADO' },
+  { periodo: '2027-10-01', ars: 1895.0, cop: 3515.0, clp: 1022.0, mxn: 18.97, pen: 3.43, usd: 1.0, estado: 'PROYECTADO' },
 ];
 
 const rateMapByPeriod = new Map<string, ExchangeRateRow>();

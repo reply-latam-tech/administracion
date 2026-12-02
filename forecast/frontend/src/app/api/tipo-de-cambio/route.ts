@@ -3,6 +3,12 @@ import { supabaseAdmin } from '@/lib/supabaseServer';
 
 export const dynamic = 'force-dynamic';
 
+export type RateEstado = 'REAL' | 'PROYECTADO';
+export type PeriodEstado = 'REAL' | 'PROYECTADO' | 'PARCIAL';
+type CurrencyKey = 'ars' | 'mxn' | 'pen' | 'clp' | 'cop';
+
+const CURRENCY_KEYS: CurrencyKey[] = ['ars', 'mxn', 'pen', 'clp', 'cop'];
+
 export interface AuditEntry {
   id: string | number;
   periodo: string;
@@ -11,6 +17,8 @@ export interface AuditEntry {
   valor_nuevo: number;
   usuario_email: string;
   created_at: string;
+  estado?: RateEstado;
+  accion?: string;
 }
 
 export interface TipoCambioRow {
@@ -21,9 +29,29 @@ export interface TipoCambioRow {
   clp: number | null;
   cop: number | null;
   moneda_base: string;
-  estado: 'REAL' | 'PROYECTADO';
+  estado: PeriodEstado;
+  estados_moneda?: Record<CurrencyKey, RateEstado>;
   updated_by?: string;
   updated_at?: string;
+}
+
+function makeUniformStates(estado: RateEstado): Record<CurrencyKey, RateEstado> {
+  return { ars: estado, mxn: estado, pen: estado, clp: estado, cop: estado };
+}
+
+function computePeriodEstado(row: TipoCambioRow): PeriodEstado {
+  const statesMap = row.estados_moneda;
+  if (!statesMap) {
+    return row.estado || (row.periodo >= '2026-11-01' ? 'PROYECTADO' : 'REAL');
+  }
+  const activeKeys = CURRENCY_KEYS.filter(k => row[k] !== null && row[k] !== undefined);
+  const keysToCheck = activeKeys.length > 0 ? activeKeys : CURRENCY_KEYS;
+  const states = keysToCheck.map(k => statesMap[k] || (row.periodo >= '2026-11-01' ? 'PROYECTADO' : 'REAL'));
+  const allReal = states.every(s => s === 'REAL');
+  const allProj = states.every(s => s === 'PROYECTADO');
+  if (allReal) return 'REAL';
+  if (allProj) return 'PROYECTADO';
+  return 'PARCIAL';
 }
 
 // 46 Períodos Base Oficiales (2024-01 a 2027-10)
@@ -82,7 +110,13 @@ const BASE_RATES: TipoCambioRow[] = [
 
 export async function GET() {
   try {
-    let liveRows: TipoCambioRow[] = BASE_RATES.map(r => ({ ...r }));
+    let liveRows: TipoCambioRow[] = BASE_RATES.map(r => {
+      const defaultState: RateEstado = r.estado === 'PROYECTADO' ? 'PROYECTADO' : 'REAL';
+      return {
+        ...r,
+        estados_moneda: makeUniformStates(defaultState)
+      };
+    });
     let isFromDedicatedTable = false;
     let auditList: AuditEntry[] = [];
 
@@ -103,14 +137,19 @@ export async function GET() {
           const pKey = baseRow.periodo.substring(0, 7);
           const found = dbMap.get(pKey);
           if (found) {
+            const foundState: RateEstado | null =
+              found.estado === 'REAL' || found.estado === 'PROYECTADO' ? found.estado : null;
             return {
               ...baseRow,
-              ars: found.ars !== null ? Number(found.ars) : baseRow.ars,
-              mxn: found.mxn !== null ? Number(found.mxn) : baseRow.mxn,
-              pen: found.pen !== null ? Number(found.pen) : baseRow.pen,
-              clp: found.clp !== null ? Number(found.clp) : baseRow.clp,
-              cop: found.cop !== null ? Number(found.cop) : baseRow.cop,
-              estado: found.estado || baseRow.estado,
+              ars: found.ars !== null && found.ars !== undefined ? Number(found.ars) : baseRow.ars,
+              mxn: found.mxn !== null && found.mxn !== undefined ? Number(found.mxn) : baseRow.mxn,
+              pen: found.pen !== null && found.pen !== undefined ? Number(found.pen) : baseRow.pen,
+              clp: found.clp !== null && found.clp !== undefined ? Number(found.clp) : baseRow.clp,
+              cop: found.cop !== null && found.cop !== undefined ? Number(found.cop) : baseRow.cop,
+              estado: foundState || baseRow.estado,
+              estados_moneda: foundState
+                ? makeUniformStates(foundState)
+                : baseRow.estados_moneda,
               updated_by: found.updated_by || baseRow.updated_by,
               updated_at: found.updated_at || baseRow.updated_at
             };
@@ -122,7 +161,7 @@ export async function GET() {
       // Ignorar si no existe la tabla
     }
 
-    // 2. Consultar overrides persistidos en fact_metricas_operativas
+    // 2. Consultar overrides persistidos en fact_metricas_operativas (tienen prioridad por moneda)
     try {
       const { data: overrides } = await supabaseAdmin
         .from('fact_metricas_operativas')
@@ -133,14 +172,23 @@ export async function GET() {
         overrides.forEach((ov: any) => {
           if (ov.tipo_metrica === 'TC_AUDIT') return; // Auditoría se procesa aparte
           const pKey = (ov.periodo || '').substring(0, 7);
-          const currKey = ov.tipo_metrica.replace('TC_', '').toLowerCase();
+          const currKey = ov.tipo_metrica.replace('TC_', '').toLowerCase() as CurrencyKey;
           const targetRow = liveRows.find(r => r.periodo.startsWith(pKey));
-          if (targetRow && ['ars', 'mxn', 'pen', 'clp', 'cop'].includes(currKey)) {
-            (targetRow as any)[currKey] = Number(ov.cantidad);
+          if (targetRow && CURRENCY_KEYS.includes(currKey)) {
+            if (ov.cantidad !== null && ov.cantidad !== undefined && Number(ov.cantidad) > 0) {
+              (targetRow as any)[currKey] = Number(ov.cantidad);
+            }
             let meta: any = {};
             try {
               meta = typeof ov.notas === 'string' ? JSON.parse(ov.notas) : (ov.notas || {});
             } catch {}
+            if (meta.estado === 'REAL' || meta.estado === 'PROYECTADO') {
+              if (!targetRow.estados_moneda) {
+                const fallbackSt: RateEstado = targetRow.periodo >= '2026-11-01' ? 'PROYECTADO' : 'REAL';
+                targetRow.estados_moneda = makeUniformStates(fallbackSt);
+              }
+              targetRow.estados_moneda[currKey] = meta.estado;
+            }
             if (meta.updated_by) targetRow.updated_by = meta.updated_by;
             if (meta.updated_at || ov.created_at) targetRow.updated_at = meta.updated_at || ov.created_at;
           }
@@ -149,6 +197,12 @@ export async function GET() {
     } catch (e) {
       console.warn('Error leyendo overrides de fact_metricas_operativas:', e);
     }
+
+    // 2.5 Recalcular estado agregado del período (REAL, PROYECTADO o PARCIAL)
+    liveRows = liveRows.map(row => ({
+      ...row,
+      estado: computePeriodEstado(row)
+    }));
 
     // 3. Obtener Historial de Auditoría
     // 3.A Intentar tabla auditoria_tipo_cambio
@@ -188,13 +242,16 @@ export async function GET() {
             parsed = typeof ma.notas === 'string' ? JSON.parse(ma.notas) : (ma.notas || {});
           } catch {}
 
-          const exists = auditList.some(a => 
-            a.periodo === ma.periodo && 
-            a.moneda === (ma.unidad || parsed.moneda) && 
+          const existingMatch = auditList.find(a =>
+            a.periodo === ma.periodo &&
+            a.moneda === (ma.unidad || parsed.moneda) &&
             Math.abs(new Date(a.created_at).getTime() - new Date(ma.created_at).getTime()) < 2000
           );
 
-          if (!exists) {
+          if (existingMatch) {
+            if (parsed.estado && !existingMatch.estado) existingMatch.estado = parsed.estado;
+            if (parsed.accion && !existingMatch.accion) existingMatch.accion = parsed.accion;
+          } else {
             auditList.push({
               id: ma.id,
               periodo: ma.periodo,
@@ -202,7 +259,9 @@ export async function GET() {
               valor_anterior: parsed.valor_anterior !== undefined ? parsed.valor_anterior : null,
               valor_nuevo: Number(ma.cantidad),
               usuario_email: parsed.usuario_email || parsed.user || 'usuario@replylatam.com',
-              created_at: ma.created_at
+              created_at: ma.created_at,
+              estado: parsed.estado,
+              accion: parsed.accion
             });
           }
         });
@@ -232,24 +291,9 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { periodo, currency, newValue, userEmail, userRole } = body;
+    const { action, periodo, currency, newValue, estado, userEmail, userRole } = body;
 
-    // 1. Validaciones de Entrada
-    if (!periodo || !currency || newValue === undefined || newValue === null) {
-      return NextResponse.json({ error: 'Faltan parámetros requeridos (periodo, currency, newValue).' }, { status: 400 });
-    }
-
-    const curKey = String(currency).trim().toLowerCase();
-    if (!['ars', 'mxn', 'pen', 'clp', 'cop'].includes(curKey)) {
-      return NextResponse.json({ error: `Moneda '${currency}' no válida. Debe ser ARS, MXN, PEN, CLP o COP.` }, { status: 400 });
-    }
-
-    const numericVal = parseFloat(newValue);
-    if (isNaN(numericVal) || numericVal <= 0) {
-      return NextResponse.json({ error: 'El tipo de cambio debe ser un número positivo válido.' }, { status: 400 });
-    }
-
-    // 2. Control de Acceso Basado en Roles (RBAC)
+    // 1. Control de Acceso Basado en Roles (RBAC) — común a todas las operaciones
     const emailLower = (userEmail || '').trim().toLowerCase();
     const isOwner = emailLower === 'matias.molesini@replylatam.com';
     const isReplyDomain = emailLower.endsWith('@replylatam.com');
@@ -258,20 +302,189 @@ export async function POST(request: Request) {
     const hasPermission = isOwner || (isReplyDomain && ['propietario', 'directivo', 'administracion'].includes(role));
 
     if (!hasPermission) {
-      return NextResponse.json({ 
-        error: 'Permiso denegado: solo usuarios con nivel de Administración, Directivo o Propietario pueden modificar los tipos de cambio.' 
+      return NextResponse.json({
+        error: 'Permiso denegado: solo usuarios con nivel de Administración, Directivo o Propietario pueden modificar los tipos de cambio.'
       }, { status: 403 });
     }
 
+    if (!periodo) {
+      return NextResponse.json({ error: 'Falta el parámetro requerido: periodo.' }, { status: 400 });
+    }
+
     const normalizedPeriod = periodo.length === 7 ? `${periodo}-01` : periodo;
+    const p7 = normalizedPeriod.substring(0, 7);
     const nowIso = new Date().toISOString();
+    const baseMatch = BASE_RATES.find(r => r.periodo.startsWith(p7));
+
+    // =========================================================================
+    // MODO A: Cambio masivo de estado para toda la columna del mes (5 monedas)
+    // =========================================================================
+    if (action === 'set_period_status') {
+      const targetEstado: RateEstado | null =
+        estado === 'REAL' || estado === 'PROYECTADO' ? estado : null;
+
+      if (!targetEstado) {
+        return NextResponse.json({ error: "El parámetro 'estado' debe ser 'REAL' o 'PROYECTADO'." }, { status: 400 });
+      }
+
+      // 1. Reconstruir valores vigentes de las 5 monedas para no pisar valores editados
+      const currentValues: Record<CurrencyKey, number | null> = {
+        ars: baseMatch?.ars ?? null,
+        mxn: baseMatch?.mxn ?? null,
+        pen: baseMatch?.pen ?? null,
+        clp: baseMatch?.clp ?? null,
+        cop: baseMatch?.cop ?? null,
+      };
+
+      try {
+        const { data: dedicatedRow } = await supabaseAdmin
+          .from('tipo_de_cambio')
+          .select('*')
+          .eq('periodo', normalizedPeriod)
+          .maybeSingle();
+
+        if (dedicatedRow) {
+          CURRENCY_KEYS.forEach(k => {
+            if (dedicatedRow[k] !== null && dedicatedRow[k] !== undefined) {
+              currentValues[k] = Number(dedicatedRow[k]);
+            }
+          });
+        }
+      } catch {}
+
+      try {
+        const { data: existingOverrides } = await supabaseAdmin
+          .from('fact_metricas_operativas')
+          .select('*')
+          .eq('periodo', normalizedPeriod)
+          .like('tipo_metrica', 'TC_%');
+
+        if (existingOverrides) {
+          existingOverrides.forEach((ov: any) => {
+            if (ov.tipo_metrica === 'TC_AUDIT') return;
+            const k = ov.tipo_metrica.replace('TC_', '').toLowerCase() as CurrencyKey;
+            if (CURRENCY_KEYS.includes(k) && ov.cantidad !== null && ov.cantidad !== undefined && Number(ov.cantidad) > 0) {
+              currentValues[k] = Number(ov.cantidad);
+            }
+          });
+        }
+      } catch {}
+
+      // 2. Actualizar tabla dedicada tipo_de_cambio (si existe)
+      let savedInDedicated = false;
+      try {
+        const upsertObj: any = {
+          periodo: normalizedPeriod,
+          ars: currentValues.ars,
+          mxn: currentValues.mxn,
+          pen: currentValues.pen,
+          clp: currentValues.clp,
+          cop: currentValues.cop,
+          moneda_base: 'USD',
+          estado: targetEstado,
+          updated_by: emailLower,
+          updated_at: nowIso
+        };
+
+        const { error: tcErr } = await supabaseAdmin
+          .from('tipo_de_cambio')
+          .upsert(upsertObj, { onConflict: 'periodo' });
+
+        if (!tcErr) savedInDedicated = true;
+      } catch {}
+
+      // 3. Persistir estado en fact_metricas_operativas para cada moneda con valor
+      try {
+        for (const k of CURRENCY_KEYS) {
+          const val = currentValues[k];
+          if (val === null || val === undefined) continue;
+          const metricType = `TC_${k.toUpperCase()}`;
+
+          await supabaseAdmin
+            .from('fact_metricas_operativas')
+            .delete()
+            .eq('tipo_metrica', metricType)
+            .eq('periodo', normalizedPeriod);
+
+          await supabaseAdmin
+            .from('fact_metricas_operativas')
+            .insert([{
+              periodo: normalizedPeriod,
+              tipo_metrica: metricType,
+              cantidad: val,
+              unidad: `${k.toUpperCase()}/USD`,
+              notas: JSON.stringify({
+                updated_by: emailLower,
+                updated_at: nowIso,
+                valor_anterior: val,
+                valor_nuevo: val,
+                estado: targetEstado,
+                cambio_estado_mes: true
+              })
+            }]);
+        }
+
+        // Registrar evento de auditoría de cierre/reapertura de mes
+        await supabaseAdmin
+          .from('fact_metricas_operativas')
+          .insert([{
+            periodo: normalizedPeriod,
+            tipo_metrica: 'TC_AUDIT',
+            cantidad: 0,
+            unidad: 'TODAS',
+            notas: JSON.stringify({
+              usuario_email: emailLower,
+              valor_anterior: null,
+              valor_nuevo: 0,
+              moneda: 'TODAS',
+              estado: targetEstado,
+              accion: 'ESTADO_MES',
+              timestamp: nowIso
+            })
+          }]);
+      } catch (e: any) {
+        console.error('Error persistiendo cambio de estado de mes:', e);
+        if (!savedInDedicated) {
+          return NextResponse.json({ error: 'No se pudo actualizar el estado del mes.' }, { status: 500 });
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        action: 'set_period_status',
+        updated: {
+          periodo: normalizedPeriod,
+          estado: targetEstado,
+          usuario_email: emailLower,
+          created_at: nowIso
+        }
+      });
+    }
+
+    // =========================================================================
+    // MODO B: Edición de celda individual (valor y/o estado REAL / PROYECTADO)
+    // =========================================================================
+    if (!currency || newValue === undefined || newValue === null) {
+      return NextResponse.json({ error: 'Faltan parámetros requeridos (periodo, currency, newValue).' }, { status: 400 });
+    }
+
+    const curKey = String(currency).trim().toLowerCase() as CurrencyKey;
+    if (!CURRENCY_KEYS.includes(curKey)) {
+      return NextResponse.json({ error: `Moneda '${currency}' no válida. Debe ser ARS, MXN, PEN, CLP o COP.` }, { status: 400 });
+    }
+
+    const numericVal = parseFloat(newValue);
+    if (isNaN(numericVal) || numericVal <= 0) {
+      return NextResponse.json({ error: 'El tipo de cambio debe ser un número positivo válido.' }, { status: 400 });
+    }
+
+    const targetEstado: RateEstado =
+      estado === 'REAL' || estado === 'PROYECTADO'
+        ? estado
+        : (normalizedPeriod >= '2026-11-01' ? 'PROYECTADO' : 'REAL');
 
     // 3. Determinar valor anterior para trazabilidad de auditoría
-    let previousValue: number | null = null;
-    const baseMatch = BASE_RATES.find(r => r.periodo.startsWith(normalizedPeriod.substring(0, 7)));
-    if (baseMatch) {
-      previousValue = (baseMatch as any)[curKey] || null;
-    }
+    let previousValue: number | null = baseMatch ? ((baseMatch as any)[curKey] ?? null) : null;
 
     // Consultar si ya había un override en fact_metricas_operativas
     try {
@@ -288,14 +501,26 @@ export async function POST(request: Request) {
     } catch {}
 
     // 4. Intentar actualización en tabla dedicada public.tipo_de_cambio
+    // IMPORTANTE: No sobrescribimos tipo_de_cambio.estado con el estado de una sola celda,
+    // para no arrastrar las demás monedas del mismo mes; el estado granular por moneda vive en fact_metricas_operativas.
     let savedInDedicated = false;
     try {
-      const isProjected = normalizedPeriod >= '2026-11-01';
+      const { data: existingDedicated } = await supabaseAdmin
+        .from('tipo_de_cambio')
+        .select('estado')
+        .eq('periodo', normalizedPeriod)
+        .maybeSingle();
+
+      const preservedPeriodEstado: RateEstado =
+        existingDedicated?.estado === 'REAL' || existingDedicated?.estado === 'PROYECTADO'
+          ? existingDedicated.estado
+          : (baseMatch?.estado === 'REAL' ? 'REAL' : 'PROYECTADO');
+
       const upsertObj: any = {
         periodo: normalizedPeriod,
         [curKey]: numericVal,
         moneda_base: 'USD',
-        estado: isProjected ? 'PROYECTADO' : 'REAL',
+        estado: preservedPeriodEstado,
         updated_by: emailLower,
         updated_at: nowIso
       };
@@ -323,10 +548,11 @@ export async function POST(request: Request) {
       // Ignorar si no existe la tabla
     }
 
-    // 5. Persistencia robusta en fact_metricas_operativas (garantía de persistencia y Realtime)
+    // 5. Persistencia robusta en fact_metricas_operativas (garantía de persistencia, estado granular y Realtime)
+    const accion = previousValue === numericVal ? 'CAMBIO_ESTADO' : 'EDICION_VALOR';
     try {
       const metricType = `TC_${curKey.toUpperCase()}`;
-      
+
       // Eliminar registro previo de esa métrica y período para evitar duplicados
       await supabaseAdmin
         .from('fact_metricas_operativas')
@@ -334,7 +560,7 @@ export async function POST(request: Request) {
         .eq('tipo_metrica', metricType)
         .eq('periodo', normalizedPeriod);
 
-      // Insertar nuevo valor
+      // Insertar nuevo valor + estado explícito de la celda
       await supabaseAdmin
         .from('fact_metricas_operativas')
         .insert([{
@@ -346,7 +572,8 @@ export async function POST(request: Request) {
             updated_by: emailLower,
             updated_at: nowIso,
             valor_anterior: previousValue,
-            valor_nuevo: numericVal
+            valor_nuevo: numericVal,
+            estado: targetEstado
           })
         }]);
 
@@ -363,6 +590,8 @@ export async function POST(request: Request) {
             valor_anterior: previousValue,
             valor_nuevo: numericVal,
             moneda: curKey.toUpperCase(),
+            estado: targetEstado,
+            accion,
             timestamp: nowIso
           })
         }]);
@@ -380,6 +609,7 @@ export async function POST(request: Request) {
         currency: curKey,
         valor_anterior: previousValue,
         valor_nuevo: numericVal,
+        estado: targetEstado,
         usuario_email: emailLower,
         created_at: nowIso
       }

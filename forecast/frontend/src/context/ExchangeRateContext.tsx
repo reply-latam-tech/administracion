@@ -6,10 +6,14 @@ import { useAuth } from "@/context/AuthContext";
 import {
   ExchangeRateRow,
   EXCHANGE_RATES,
+  RateEstado,
+  PeriodEstado,
   updateLiveRateMap,
   getRateToUSD as getRateFallback,
   convertCurrency as convertCurrencyFallback
 } from "@/lib/exchangeRates";
+
+export type { RateEstado, PeriodEstado };
 
 export interface AuditEntry {
   id: string | number;
@@ -19,9 +23,26 @@ export interface AuditEntry {
   valor_nuevo: number;
   usuario_email: string;
   created_at: string;
+  estado?: RateEstado;
+  accion?: string;
 }
 
 export type CurrencyKey = 'ars' | 'mxn' | 'pen' | 'clp' | 'cop';
+
+const ALL_CURRENCIES: CurrencyKey[] = ['ars', 'mxn', 'pen', 'clp', 'cop'];
+
+function resolveComputedPeriodEstado(
+  row: ExchangeRateRow,
+  estadosMoneda: Partial<Record<CurrencyKey, RateEstado>>
+): PeriodEstado {
+  const activeKeys = ALL_CURRENCIES.filter(k => row[k] !== null && row[k] !== undefined);
+  const keys = activeKeys.length > 0 ? activeKeys : ALL_CURRENCIES;
+  const fallback: RateEstado = row.periodo >= '2026-11-01' ? 'PROYECTADO' : 'REAL';
+  const states = keys.map(k => estadosMoneda[k] || fallback);
+  if (states.every(s => s === 'REAL')) return 'REAL';
+  if (states.every(s => s === 'PROYECTADO')) return 'PROYECTADO';
+  return 'PARCIAL';
+}
 
 interface ExchangeRateContextType {
   rates: ExchangeRateRow[];
@@ -32,7 +53,16 @@ interface ExchangeRateContextType {
   canEdit: boolean;
   convertCurrency: (amount: number, fromCurrency: string, toCurrency: string, periodo: string) => number;
   getRateToUSD: (currency: string, periodo: string) => number;
-  updateRate: (periodo: string, currency: CurrencyKey, newValue: number) => Promise<{ success: boolean; error?: string }>;
+  updateRate: (
+    periodo: string,
+    currency: CurrencyKey,
+    newValue: number,
+    estado?: RateEstado
+  ) => Promise<{ success: boolean; error?: string }>;
+  updatePeriodStatus: (
+    periodo: string,
+    estado: RateEstado
+  ) => Promise<{ success: boolean; error?: string }>;
   refreshRates: () => Promise<void>;
 }
 
@@ -153,11 +183,12 @@ export function ExchangeRateProvider({ children }: { children: React.ReactNode }
     return amountUSD * rateTo;
   }, [getRateToUSD]);
 
-  // Actualizar un tipo de cambio con Optimistic UI y auditoría
+  // Actualizar un tipo de cambio (valor y/o estado REAL|PROYECTADO) con Optimistic UI y auditoría
   const updateRate = async (
     periodo: string,
     currency: CurrencyKey,
-    newValue: number
+    newValue: number,
+    estado?: RateEstado
   ): Promise<{ success: boolean; error?: string }> => {
     if (!canEdit) {
       return { success: false, error: 'No tienes permisos de Administrador para editar cotizaciones.' };
@@ -171,18 +202,35 @@ export function ExchangeRateProvider({ children }: { children: React.ReactNode }
     const prevRates = [...rates];
     const prevAudit = [...auditLog];
 
-    // 2. Optimistic UI: actualizar estado en memoria de inmediato
+    // 2. Optimistic UI: actualizar valor y estado en memoria de inmediato
     const oldRow = rates.find(r => r.periodo.startsWith(p7));
     const oldValue = oldRow ? (oldRow[curKey] as number | null) : null;
+    const targetEstado: RateEstado =
+      estado || (oldRow?.estados_moneda?.[curKey]) || (periodo >= '2026-11-01' ? 'PROYECTADO' : 'REAL');
 
     const updatedRates = rates.map(row => {
       if (row.periodo.startsWith(p7)) {
-        return {
+        const defaultRowState: RateEstado =
+          row.estado === 'REAL' || row.estado === 'PROYECTADO'
+            ? row.estado
+            : (row.periodo >= '2026-11-01' ? 'PROYECTADO' : 'REAL');
+        const nextEstadosMoneda: Record<CurrencyKey, RateEstado> = {
+          ars: row.estados_moneda?.ars || defaultRowState,
+          mxn: row.estados_moneda?.mxn || defaultRowState,
+          pen: row.estados_moneda?.pen || defaultRowState,
+          clp: row.estados_moneda?.clp || defaultRowState,
+          cop: row.estados_moneda?.cop || defaultRowState,
+          [curKey]: targetEstado
+        };
+        const nextRow: ExchangeRateRow = {
           ...row,
           [curKey]: newValue,
+          estados_moneda: nextEstadosMoneda,
           updated_by: userEmail,
           updated_at: new Date().toISOString()
         };
+        nextRow.estado = resolveComputedPeriodEstado(nextRow, nextEstadosMoneda);
+        return nextRow;
       }
       return row;
     });
@@ -194,7 +242,9 @@ export function ExchangeRateProvider({ children }: { children: React.ReactNode }
       valor_anterior: oldValue,
       valor_nuevo: newValue,
       usuario_email: userEmail,
-      created_at: new Date().toISOString()
+      created_at: new Date().toISOString(),
+      estado: targetEstado,
+      accion: oldValue === newValue ? 'CAMBIO_ESTADO' : 'EDICION_VALOR'
     };
 
     setRates(updatedRates);
@@ -211,6 +261,7 @@ export function ExchangeRateProvider({ children }: { children: React.ReactNode }
           periodo,
           currency: curKey,
           newValue,
+          estado: targetEstado,
           userEmail,
           userRole: role || (isPropietario ? 'propietario' : isDirectivo ? 'directivo' : 'administracion')
         })
@@ -240,6 +291,90 @@ export function ExchangeRateProvider({ children }: { children: React.ReactNode }
     }
   };
 
+  // Cambiar el estado REAL / PROYECTADO de toda la columna de un mes completo (5 monedas)
+  const updatePeriodStatus = async (
+    periodo: string,
+    estado: RateEstado
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!canEdit) {
+      return { success: false, error: 'No tienes permisos de Administrador para cambiar el estado del mes.' };
+    }
+
+    const p7 = periodo.substring(0, 7);
+    const userEmail = user?.email || 'matias.molesini@replylatam.com';
+    const prevRates = [...rates];
+    const prevAudit = [...auditLog];
+
+    const updatedRates = rates.map(row => {
+      if (row.periodo.startsWith(p7)) {
+        return {
+          ...row,
+          estado,
+          estados_moneda: {
+            ars: estado,
+            mxn: estado,
+            pen: estado,
+            clp: estado,
+            cop: estado
+          },
+          updated_by: userEmail,
+          updated_at: new Date().toISOString()
+        };
+      }
+      return row;
+    });
+
+    const optimisticAuditEntry: AuditEntry = {
+      id: `opt-period-${Date.now()}`,
+      periodo: periodo.length === 7 ? `${periodo}-01` : periodo,
+      moneda: 'TODAS',
+      valor_anterior: null,
+      valor_nuevo: 0,
+      usuario_email: userEmail,
+      created_at: new Date().toISOString(),
+      estado,
+      accion: 'ESTADO_MES'
+    };
+
+    setRates(updatedRates);
+    updateLiveRateMap(updatedRates);
+    setAuditLog([optimisticAuditEntry, ...auditLog]);
+    setSaving(true);
+
+    try {
+      const res = await fetch('/api/tipo-de-cambio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'set_period_status',
+          periodo,
+          estado,
+          userEmail,
+          userRole: role || (isPropietario ? 'propietario' : isDirectivo ? 'directivo' : 'administracion')
+        })
+      });
+
+      const json = await res.json();
+
+      if (!res.ok || !json.success) {
+        setRates(prevRates);
+        updateLiveRateMap(prevRates);
+        setAuditLog(prevAudit);
+        return { success: false, error: json.error || 'Error al actualizar el estado del mes.' };
+      }
+
+      fetchRates();
+      return { success: true };
+    } catch (e: any) {
+      setRates(prevRates);
+      updateLiveRateMap(prevRates);
+      setAuditLog(prevAudit);
+      return { success: false, error: e.message || 'Error de red al actualizar el estado del mes.' };
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const value = {
     rates,
     auditLog,
@@ -250,6 +385,7 @@ export function ExchangeRateProvider({ children }: { children: React.ReactNode }
     convertCurrency,
     getRateToUSD,
     updateRate,
+    updatePeriodStatus,
     refreshRates: fetchRates
   };
 

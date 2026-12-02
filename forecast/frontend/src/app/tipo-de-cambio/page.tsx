@@ -19,13 +19,21 @@ import {
   User,
   ShieldCheck,
   Check,
-  Sparkles
+  Sparkles,
+  Sliders,
+  TrendingUp
 } from "lucide-react";
 import ReactECharts from 'echarts-for-react';
 import TableExportButton from "@/components/TableExportButton";
 import AuditTooltip from "@/components/AuditTooltip";
 import { ExportData } from "@/lib/exportUtils";
-import { useExchangeRates, CurrencyKey, AuditEntry } from "@/context/ExchangeRateContext";
+import {
+  useExchangeRates,
+  CurrencyKey,
+  AuditEntry,
+  RateEstado,
+  PeriodEstado
+} from "@/context/ExchangeRateContext";
 import { useAuth } from "@/context/AuthContext";
 import { ExchangeRateRow } from "@/lib/exchangeRates";
 import PeriodFilterSelector from "@/components/PeriodFilterSelector";
@@ -53,7 +61,17 @@ const CURRENCIES: CurrencyConfig[] = [
 ];
 
 export default function TipoDeCambioPage() {
-  const { rates, auditLog, loading, saving, canEdit, updateRate, refreshRates, lastSync } = useExchangeRates();
+  const {
+    rates,
+    auditLog,
+    loading,
+    saving,
+    canEdit,
+    updateRate,
+    updatePeriodStatus,
+    refreshRates,
+    lastSync
+  } = useExchangeRates();
   const { user, role } = useAuth();
 
   const [selectedYear, setSelectedYear] = useState<string>('24M');
@@ -69,6 +87,24 @@ export default function TipoDeCambioPage() {
   const [justSavedKey, setJustSavedKey] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  // Modal de confirmación REAL vs PROYECTADO para edición de celda
+  const [confirmRateDialog, setConfirmRateDialog] = useState<{
+    periodo: string;
+    currency: CurrencyKey;
+    newValue: number;
+    previousValue: number | null;
+    currentEstado: RateEstado;
+  } | null>(null);
+
+  // Modal de confirmación para cambio masivo de estado de toda la columna (mes completo)
+  const [confirmPeriodDialog, setConfirmPeriodDialog] = useState<{
+    row: ExchangeRateRow;
+    currentPeriodEstado: PeriodEstado;
+    targetEstado: RateEstado;
+  } | null>(null);
+  const [savingPeriod, setSavingPeriod] = useState<string | null>(null);
+  const [justSavedPeriod, setJustSavedPeriod] = useState<string | null>(null);
+
   // Modal de Auditoría
   const [showAuditModal, setShowAuditModal] = useState<boolean>(false);
   const [auditFilterTerm, setAuditFilterTerm] = useState<string>('');
@@ -81,6 +117,51 @@ export default function TipoDeCambioPage() {
       editInputRef.current.select();
     }
   }, [editingCell]);
+
+  // Cerrar modales de confirmación con Escape
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmRateDialog) setConfirmRateDialog(null);
+        else if (confirmPeriodDialog) setConfirmPeriodDialog(null);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [confirmRateDialog, confirmPeriodDialog]);
+
+  // Helpers de estado granular por celda y agregado por período (sin fechas hardcodeadas)
+  const getCellEstado = (row: ExchangeRateRow, currKey: CurrencyKey): RateEstado => {
+    if (row.estados_moneda && row.estados_moneda[currKey]) {
+      return row.estados_moneda[currKey]!;
+    }
+    if (row.estado === 'REAL' || row.estado === 'PROYECTADO') {
+      return row.estado;
+    }
+    return row.periodo >= '2026-11-01' ? 'PROYECTADO' : 'REAL';
+  };
+
+  const getRowPeriodEstado = (row: ExchangeRateRow): PeriodEstado => {
+    if (row.estados_moneda) {
+      const activeCurrencies = CURRENCIES.filter(c => row[c.key] !== null && row[c.key] !== undefined);
+      const list = activeCurrencies.length > 0 ? activeCurrencies : CURRENCIES;
+      const states = list.map(c => getCellEstado(row, c.key));
+      if (states.every(s => s === 'REAL')) return 'REAL';
+      if (states.every(s => s === 'PROYECTADO')) return 'PROYECTADO';
+      return 'PARCIAL';
+    }
+    if (row.estado === 'REAL' || row.estado === 'PROYECTADO' || row.estado === 'PARCIAL') {
+      return row.estado;
+    }
+    return row.periodo >= '2026-11-01' ? 'PROYECTADO' : 'REAL';
+  };
+
+  const countRealInRow = (row: ExchangeRateRow) => {
+    const activeCurrencies = CURRENCIES.filter(c => row[c.key] !== null && row[c.key] !== undefined);
+    const list = activeCurrencies.length > 0 ? activeCurrencies : CURRENCIES;
+    const realCount = list.filter(c => getCellEstado(row, c.key) === 'REAL').length;
+    return { realCount, total: list.length };
+  };
 
   // Formateador numérico
   const formatVal = (val: number | null | undefined, decimals = 2) => {
@@ -141,9 +222,9 @@ export default function TipoDeCambioPage() {
         if (!p.startsWith(selectedYear)) return false;
       }
       if (selectedStatus !== 'ALL') {
-        const isProj = row.estado === 'PROYECTADO' || (row.estado !== 'REAL' && p >= '2026-11-01');
-        if (selectedStatus === 'REAL' && isProj) return false;
-        if (selectedStatus === 'PROYECTADO' && !isProj) return false;
+        const pEstado = getRowPeriodEstado(row);
+        if (selectedStatus === 'REAL' && pEstado === 'PROYECTADO') return false;
+        if (selectedStatus === 'PROYECTADO' && pEstado === 'REAL') return false;
       }
       if (searchTerm.trim()) {
         const term = searchTerm.toLowerCase();
@@ -151,24 +232,41 @@ export default function TipoDeCambioPage() {
       }
       return true;
     });
-  }, [rates, selectedYear, selectedStatus, searchTerm]);
+  }, [rates, selectedYear, selectedStatus, searchTerm, range24M]);
 
   // Moneda activa seleccionada
   const activeCurrencyObj = useMemo(() => {
     return CURRENCIES.find(c => c.key === selectedCurrency) || CURRENCIES[0];
   }, [selectedCurrency]);
 
-  // Último registro real para los KPI cards de cotización vigente
-  const latestRealRow = useMemo(() => {
-    const reals = rates.filter(r => r.estado !== 'PROYECTADO' && r.periodo <= '2026-10-01');
-    return reals.length ? reals[reals.length - 1] : (rates.length ? rates[rates.length - 1] : null);
-  }, [rates]);
+  // Último registro REAL individual por cada moneda (dinámico, sin fecha fija)
+  const latestRealByCurrency = useMemo(() => {
+    const map: Record<CurrencyKey, { latest: ExchangeRateRow | null; previous: ExchangeRateRow | null }> = {
+      ars: { latest: null, previous: null },
+      mxn: { latest: null, previous: null },
+      pen: { latest: null, previous: null },
+      clp: { latest: null, previous: null },
+      cop: { latest: null, previous: null }
+    };
 
-  // Penúltimo registro para variaciones MoM en KPIs
-  const previousRow = useMemo(() => {
-    const reals = rates.filter(r => r.estado !== 'PROYECTADO' && r.periodo <= '2026-10-01');
-    if (reals.length < 2) return null;
-    return reals[reals.length - 2];
+    CURRENCIES.forEach(c => {
+      const realsForCurr = rates.filter(
+        r => getCellEstado(r, c.key) === 'REAL' && r[c.key] !== null && r[c.key] !== undefined
+      );
+      if (realsForCurr.length > 0) {
+        map[c.key] = {
+          latest: realsForCurr[realsForCurr.length - 1],
+          previous: realsForCurr.length >= 2 ? realsForCurr[realsForCurr.length - 2] : null
+        };
+      } else if (rates.length > 0) {
+        map[c.key] = {
+          latest: rates[rates.length - 1],
+          previous: rates.length >= 2 ? rates[rates.length - 2] : null
+        };
+      }
+    });
+
+    return map;
   }, [rates]);
 
   // Cálculo de variación porcentual respecto al mes anterior en la tabla
@@ -201,10 +299,9 @@ export default function TipoDeCambioPage() {
     setEditValue('');
   };
 
-  // Guardar cambio en celda
-  const handleSaveCell = async (periodo: string, currKey: CurrencyKey) => {
+  // Paso 1: Validar input y abrir modal REAL vs PROYECTADO (permite también cambiar solo el estado)
+  const handleRequestSaveCell = (periodo: string, currKey: CurrencyKey) => {
     if (!editingCell) return;
-    const cellKey = `${periodo}_${currKey}`;
     const cleanStr = editValue.replace(',', '.').trim();
     const num = parseFloat(cleanStr);
 
@@ -215,17 +312,32 @@ export default function TipoDeCambioPage() {
 
     const row = rates.find(r => r.periodo.startsWith(periodo.substring(0, 7)));
     const currentVal = row ? (row[currKey] as number | null) : null;
-
-    if (currentVal === num) {
-      handleCancelEdit();
-      return;
-    }
+    const currentEstado: RateEstado = row
+      ? getCellEstado(row, currKey)
+      : (periodo >= '2026-11-01' ? 'PROYECTADO' : 'REAL');
 
     setEditingCell(null);
+    setSaveError(null);
+    setConfirmRateDialog({
+      periodo,
+      currency: currKey,
+      newValue: num,
+      previousValue: currentVal,
+      currentEstado
+    });
+  };
+
+  // Paso 2: Ejecutar guardado con el estado elegido en el modal (REAL o PROYECTADO)
+  const handleExecuteSaveCell = async (targetEstado: RateEstado) => {
+    if (!confirmRateDialog) return;
+    const { periodo, currency, newValue } = confirmRateDialog;
+    const cellKey = `${periodo}_${currency}`;
+
+    setConfirmRateDialog(null);
     setSavingCellKey(cellKey);
     setSaveError(null);
 
-    const result = await updateRate(periodo, currKey, num);
+    const result = await updateRate(periodo, currency, newValue, targetEstado);
 
     setSavingCellKey(null);
 
@@ -237,11 +349,44 @@ export default function TipoDeCambioPage() {
     }
   };
 
+  // Solicitar cambio masivo de estado de toda la columna del mes (5 monedas)
+  const handleRequestTogglePeriod = (row: ExchangeRateRow) => {
+    if (!canEdit || savingPeriod) return;
+    const currentPeriodEstado = getRowPeriodEstado(row);
+    // Si está en PROYECTADO o PARCIAL -> proponer pasar todo el mes a REAL; si ya está todo en REAL -> proponer volver a PROYECTADO
+    const targetEstado: RateEstado = currentPeriodEstado === 'REAL' ? 'PROYECTADO' : 'REAL';
+    setConfirmPeriodDialog({
+      row,
+      currentPeriodEstado,
+      targetEstado
+    });
+  };
+
+  // Ejecutar cambio masivo de estado de toda la columna del mes
+  const handleExecuteTogglePeriod = async () => {
+    if (!confirmPeriodDialog) return;
+    const { row, targetEstado } = confirmPeriodDialog;
+    setConfirmPeriodDialog(null);
+    setSavingPeriod(row.periodo);
+    setSaveError(null);
+
+    const result = await updatePeriodStatus(row.periodo, targetEstado);
+
+    setSavingPeriod(null);
+
+    if (result.success) {
+      setJustSavedPeriod(row.periodo);
+      setTimeout(() => setJustSavedPeriod(null), 2500);
+    } else {
+      setSaveError(result.error || 'Error al actualizar el estado del mes.');
+    }
+  };
+
   // Manejar teclado en celda
   const handleKeyDown = (e: React.KeyboardEvent, periodo: string, currKey: CurrencyKey) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      handleSaveCell(periodo, currKey);
+      handleRequestSaveCell(periodo, currKey);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       handleCancelEdit();
@@ -254,26 +399,44 @@ export default function TipoDeCambioPage() {
       .map(r => r[selectedCurrency] as number | null)
       .filter((v): v is number => v !== null && v > 0);
 
+    const latestRealRowForCurr = latestRealByCurrency[selectedCurrency]?.latest;
+    const latestRealVal = latestRealRowForCurr
+      ? (latestRealRowForCurr[selectedCurrency] as number | null) ?? 0
+      : 0;
+    const latestRealPeriod = latestRealRowForCurr ? formatShortPeriod(latestRealRowForCurr.periodo) : '—';
+
     if (!values.length) {
-      return { minVal: 0, maxVal: 0, latestVal: 0, totalChange: 0 };
+      return { minVal: 0, maxVal: 0, latestRealVal, latestRealPeriod, totalChange: 0 };
     }
 
     const minVal = Math.min(...values);
     const maxVal = Math.max(...values);
     const firstVal = values[0];
-    const latestVal = values[values.length - 1];
-    const totalChange = firstVal > 0 ? ((latestVal - firstVal) / firstVal) * 100 : 0;
+    const lastVal = values[values.length - 1];
+    const totalChange = firstVal > 0 ? ((lastVal - firstVal) / firstVal) * 100 : 0;
 
-    return { minVal, maxVal, latestVal, totalChange };
-  }, [filteredData, selectedCurrency]);
+    return { minVal, maxVal, latestRealVal, latestRealPeriod, totalChange };
+  }, [filteredData, selectedCurrency, latestRealByCurrency]);
 
   // Configuración de ECharts para el gráfico de evolución
   const chartOptions = useMemo(() => {
     const activeCurr = activeCurrencyObj;
     const xAxisData = filteredData.map(r => formatShortPeriod(r.periodo));
-    const seriesData = filteredData.map(r => r[activeCurr.key] as number | null);
+    const seriesData = filteredData.map(r => {
+      const val = r[activeCurr.key] as number | null;
+      const isCellProj = getCellEstado(r, activeCurr.key) === 'PROYECTADO';
+      if (val === null) return null;
+      return {
+        value: val,
+        itemStyle: isCellProj
+          ? { color: '#ffffff', borderColor: activeCurr.color, borderWidth: 2.5 }
+          : { color: activeCurr.color, borderColor: '#ffffff', borderWidth: 2 }
+      };
+    });
 
-    const validVals = seriesData.filter((v): v is number => v !== null && v > 0);
+    const validVals = filteredData
+      .map(r => r[activeCurr.key] as number | null)
+      .filter((v): v is number => v !== null && v > 0);
     const minVal = validVals.length ? Math.min(...validVals) : 0;
     const maxVal = validVals.length ? Math.max(...validVals) : 100;
     const padding = (maxVal - minVal) * 0.12 || (minVal * 0.05) || 5;
@@ -296,7 +459,7 @@ export default function TipoDeCambioPage() {
           const dataIndex = item.dataIndex;
           const row = filteredData[dataIndex];
           const val = row[activeCurr.key] as number | null;
-          const isProj = row.estado === 'PROYECTADO' || row.periodo >= '2026-11-01';
+          const isProj = getCellEstado(row, activeCurr.key) === 'PROYECTADO';
 
           let varStr = '—';
           if (dataIndex > 0) {
@@ -414,7 +577,7 @@ export default function TipoDeCambioPage() {
 
   // Exportar matriz a Excel / CSV
   const getTableExportData = (): ExportData => {
-    const matrixHeaders = ['Moneda', 'País', ...filteredData.map(r => `${formatShortPeriod(r.periodo)} (${r.estado || 'REAL'})`)];
+    const matrixHeaders = ['Moneda', 'País', ...filteredData.map(r => `${formatShortPeriod(r.periodo)} (${getRowPeriodEstado(r)})`)];
     const matrixRows = CURRENCIES.map(curr => {
       const rowVals = filteredData.map(r => {
         const val = r[curr.key] as number | null;
@@ -432,7 +595,7 @@ export default function TipoDeCambioPage() {
       r.clp ?? '',
       r.cop ?? '',
       'USD',
-      r.estado || (r.periodo >= '2026-11-01' ? 'PROYECTADO' : 'REAL'),
+      getRowPeriodEstado(r),
       r.updated_by || ''
     ]);
 
@@ -568,11 +731,13 @@ export default function TipoDeCambioPage() {
         </div>
       )}
 
-      {/* 2. Tarjetas KPI de Cotización Vigente */}
+      {/* 2. Tarjetas KPI de Cotización Vigente (Último Real individual por moneda) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
         {CURRENCIES.map((curr) => {
-          const val = latestRealRow ? (latestRealRow[curr.key] as number | null) : null;
-          const prev = previousRow ? (previousRow[curr.key] as number | null) : null;
+          const currLatestRow = latestRealByCurrency[curr.key]?.latest || null;
+          const currPrevRow = latestRealByCurrency[curr.key]?.previous || null;
+          const val = currLatestRow ? (currLatestRow[curr.key] as number | null) : null;
+          const prev = currPrevRow ? (currPrevRow[curr.key] as number | null) : null;
           const isSelected = selectedCurrency === curr.key;
           
           let mom: number | null = null;
@@ -616,7 +781,7 @@ export default function TipoDeCambioPage() {
                   {curr.symbol} {formatVal(val, curr.decimals)}
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-slate-400 mt-1">
-                  <span>Último: {latestRealRow ? formatShortPeriod(latestRealRow.periodo) : '—'}</span>
+                  <span>Último Real: {currLatestRow ? formatShortPeriod(currLatestRow.periodo) : '—'}</span>
                   {mom !== null && (
                     <span className={`font-semibold flex items-center ${isUp ? 'text-amber-600' : 'text-emerald-600'}`}>
                       {isUp ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}
@@ -695,7 +860,7 @@ export default function TipoDeCambioPage() {
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              {filteredData.length} meses en columnas • {canEdit ? "Clic o doble clic en una celda para editar el valor." : "Visualización para analistas."}
+              {filteredData.length} meses en columnas • {canEdit ? "Doble clic (o lápiz) en una celda para editar y elegir REAL / PROYECTADO, o clic en el badge del mes para cambiar toda la columna." : "Visualización para analistas."}
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -717,25 +882,66 @@ export default function TipoDeCambioPage() {
 
                 {/* Columnas de Períodos */}
                 {filteredData.map((row) => {
-                  const isProj = row.estado === 'PROYECTADO' || row.periodo >= '2026-11-01';
+                  const pEstado = getRowPeriodEstado(row);
+                  const isAllProj = pEstado === 'PROYECTADO';
+                  const isPartial = pEstado === 'PARCIAL';
+                  const { realCount, total } = countRealInRow(row);
+                  const isSavingThisPeriod = savingPeriod === row.periodo;
+                  const isJustSavedThisPeriod = justSavedPeriod === row.periodo;
+
+                  const headerBg = isJustSavedThisPeriod
+                    ? 'bg-emerald-100/95 text-emerald-950'
+                    : isAllProj
+                      ? 'bg-purple-50/95 text-purple-950'
+                      : isPartial
+                        ? 'bg-amber-50/95 text-amber-950'
+                        : 'bg-slate-100 text-slate-800';
+
+                  const badgeClasses = isAllProj
+                    ? 'bg-purple-100 text-purple-700 border border-purple-200 hover:bg-purple-200'
+                    : isPartial
+                      ? 'bg-amber-100 text-amber-800 border border-amber-200 hover:bg-amber-200'
+                      : 'bg-blue-100/90 text-blue-700 border border-blue-200 hover:bg-blue-200';
+
+                  const badgeLabel = isAllProj
+                    ? 'PROY'
+                    : isPartial
+                      ? `PARCIAL ${realCount}/${total}`
+                      : 'REAL';
+
                   return (
                     <th 
                       key={row.periodo} 
-                      className={`py-2.5 px-3.5 text-center min-w-[105px] whitespace-nowrap border-r border-b border-slate-200 sticky top-0 z-20 ${
-                        isProj ? 'bg-purple-50/95 text-purple-950' : 'bg-slate-100 text-slate-800'
-                      }`}
+                      className={`py-2.5 px-3 text-center min-w-[112px] whitespace-nowrap border-r border-b border-slate-200 sticky top-0 z-20 transition-colors ${headerBg}`}
                     >
                       <div className="font-bold text-slate-800 text-[11px]">
                         {formatShortPeriod(row.periodo)}
                       </div>
-                      <div className="mt-0.5">
-                        {isProj ? (
-                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-purple-100 text-purple-700">
-                            PROY
+                      <div className="mt-1 flex items-center justify-center">
+                        {isSavingThisPeriod ? (
+                          <span className="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-700">
+                            <RefreshCw size={9} className="animate-spin" /> ...
                           </span>
+                        ) : isJustSavedThisPeriod ? (
+                          <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-200 text-emerald-800">
+                            <Check size={9} /> Listo
+                          </span>
+                        ) : canEdit ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRequestTogglePeriod(row)}
+                            title={
+                              pEstado === 'REAL'
+                                ? `Clic para pasar todo ${formatFullPeriod(row.periodo)} a PROYECTADO`
+                                : `Clic para pasar todo ${formatFullPeriod(row.periodo)} (${total} monedas) a REAL`
+                            }
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded transition-all cursor-pointer active:scale-95 inline-flex items-center gap-1 ${badgeClasses}`}
+                          >
+                            <span>{badgeLabel}</span>
+                          </button>
                         ) : (
-                          <span className="text-[9px] font-medium text-slate-400">
-                            REAL
+                          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${badgeClasses}`}>
+                            {badgeLabel}
                           </span>
                         )}
                       </div>
@@ -796,14 +1002,17 @@ export default function TipoDeCambioPage() {
                     {/* Celdas mensuales */}
                     {filteredData.map((row, idx) => {
                       const val = row[curr.key] as number | null;
-                      const isProj = row.estado === 'PROYECTADO' || row.periodo >= '2026-11-01';
+                      const cellEstado = getCellEstado(row, curr.key);
+                      const isCellProj = cellEstado === 'PROYECTADO';
+                      const periodEstado = getRowPeriodEstado(row);
+                      const isPartialCol = periodEstado === 'PARCIAL';
                       const mom = idx > 0 ? getMoMVariation(idx, curr.key) : null;
                       const isUp = mom !== null && mom > 0;
                       
                       const cellKey = `${row.periodo}_${curr.key}`;
                       const isEditing = editingCell?.periodo === row.periodo && editingCell?.currency === curr.key;
-                      const isSavingThis = savingCellKey === cellKey;
-                      const isJustSaved = justSavedKey === cellKey;
+                      const isSavingThis = savingCellKey === cellKey || savingPeriod === row.periodo;
+                      const isJustSaved = justSavedKey === cellKey || justSavedPeriod === row.periodo;
                       const cellAudit = getCellAudit(row.periodo, curr.key);
 
                       return (
@@ -811,7 +1020,9 @@ export default function TipoDeCambioPage() {
                           key={row.periodo} 
                           onDoubleClick={() => handleStartEdit(row.periodo, curr.key, val)}
                           className={`py-2 px-2.5 text-right font-mono border-r border-slate-100 whitespace-nowrap relative transition-colors ${
-                            isProj ? (isSelected ? 'bg-purple-50/30' : 'bg-purple-50/15') : ''
+                            isCellProj
+                              ? (isSelected ? 'bg-purple-50/35' : 'bg-purple-50/20')
+                              : (isPartialCol ? 'bg-blue-50/25' : '')
                           } ${
                             isJustSaved ? 'bg-emerald-100/90' : ''
                           } ${
@@ -825,7 +1036,7 @@ export default function TipoDeCambioPage() {
                               valor_anterior: cellAudit.valor_anterior,
                               valor_nuevo: cellAudit.valor_nuevo,
                               moneda: curr.code,
-                              label: `Cotización ${curr.code} / USD`
+                              label: `Cotización ${curr.code} / USD • ${cellEstado === 'REAL' ? 'REAL (Cerrado)' : 'PROYECTADO'}`
                             } : null}
                           >
                           {/* Indicador de celda auditada */}
@@ -844,9 +1055,30 @@ export default function TipoDeCambioPage() {
                                 value={editValue}
                                 onChange={(e) => setEditValue(e.target.value)}
                                 onKeyDown={(e) => handleKeyDown(e, row.periodo, curr.key)}
-                                onBlur={() => handleSaveCell(row.periodo, curr.key)}
                                 className="w-20 px-1.5 py-1 text-xs font-bold font-mono text-right bg-white border-2 border-blue-600 rounded shadow-sm focus:outline-hidden text-slate-900"
                               />
+                              <button
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  handleRequestSaveCell(row.periodo, curr.key);
+                                }}
+                                className="p-1 rounded bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors shrink-0 cursor-pointer"
+                                title="Confirmar y elegir REAL / PROYECTADO (Enter)"
+                              >
+                                <Check size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  handleCancelEdit();
+                                }}
+                                className="p-1 rounded bg-slate-200 hover:bg-slate-300 text-slate-600 transition-colors shrink-0 cursor-pointer"
+                                title="Cancelar (Esc)"
+                              >
+                                <X size={12} />
+                              </button>
                             </div>
                           ) : isSavingThis ? (
                             <div className="flex items-center justify-end gap-1 text-blue-600 text-xs">
@@ -875,13 +1107,24 @@ export default function TipoDeCambioPage() {
                                   />
                                 )}
                               </div>
-                              {mom !== null && (
-                                <div className="text-[10px] mt-0.5 font-sans leading-none">
+                              <div className="flex items-center justify-end gap-1.5 text-[10px] mt-0.5 font-sans leading-none">
+                                {isPartialCol && (
+                                  <span
+                                    className={`text-[8px] font-bold px-1 py-0.2 rounded ${
+                                      isCellProj
+                                        ? 'bg-purple-100 text-purple-700'
+                                        : 'bg-blue-100 text-blue-700'
+                                    }`}
+                                  >
+                                    {isCellProj ? 'PROY' : 'REAL'}
+                                  </span>
+                                )}
+                                {mom !== null && (
                                   <span className={isUp ? 'text-amber-600 font-medium' : 'text-emerald-600 font-medium'}>
                                     {isUp ? '+' : ''}{mom.toFixed(1)}%
                                   </span>
-                                </div>
-                              )}
+                                )}
+                              </div>
                             </div>
                           ) : (
                             <div className="flex items-center justify-end gap-1">
@@ -955,9 +1198,11 @@ export default function TipoDeCambioPage() {
           {/* Estadísticas Rápidas de la Moneda */}
           <div className="flex items-center gap-2 flex-wrap">
             <div className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Último Real:</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                Último Real ({currencyStats.latestRealPeriod}):
+              </span>
               <span className="font-bold font-mono text-slate-900">
-                {activeCurrencyObj.symbol} {formatVal(currencyStats.latestVal, activeCurrencyObj.decimals)}
+                {activeCurrencyObj.symbol} {formatVal(currencyStats.latestRealVal, activeCurrencyObj.decimals)}
               </span>
             </div>
             <div className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
@@ -1072,9 +1317,10 @@ export default function TipoDeCambioPage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredAuditLog.map((item, idx) => {
+                        const isPeriodToggle = item.moneda === 'TODAS' || item.accion === 'ESTADO_MES';
                         const currObj = CURRENCIES.find(c => c.code === item.moneda) || CURRENCIES[0];
                         let diffPct: number | null = null;
-                        if (item.valor_anterior && item.valor_anterior > 0) {
+                        if (!isPeriodToggle && item.valor_anterior && item.valor_anterior > 0) {
                           diffPct = ((item.valor_nuevo - item.valor_anterior) / item.valor_anterior) * 100;
                         }
 
@@ -1098,19 +1344,47 @@ export default function TipoDeCambioPage() {
                               {formatFullPeriod(item.periodo)}
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
-                              <span className="inline-flex items-center gap-1.5 font-bold px-2 py-0.5 rounded text-[11px] bg-slate-100 text-slate-800">
-                                <CountryFlag code={currObj.country} size="xs" />
-                                <span>{item.moneda}</span>
-                              </span>
+                              {isPeriodToggle ? (
+                                <span className="inline-flex items-center gap-1 font-bold px-2 py-0.5 rounded text-[11px] bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                  <Calendar size={11} />
+                                  <span>MES COMPLETO</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 font-bold px-2 py-0.5 rounded text-[11px] bg-slate-100 text-slate-800">
+                                  <CountryFlag code={currObj.country} size="xs" />
+                                  <span>{item.moneda}</span>
+                                </span>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono text-slate-500 whitespace-nowrap">
-                              {item.valor_anterior !== null ? `${currObj.symbol} ${formatVal(item.valor_anterior, currObj.decimals)}` : '—'}
+                              {isPeriodToggle
+                                ? '—'
+                                : (item.valor_anterior !== null ? `${currObj.symbol} ${formatVal(item.valor_anterior, currObj.decimals)}` : '—')}
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                              {currObj.symbol} {formatVal(item.valor_nuevo, currObj.decimals)}
+                              <div className="flex items-center justify-end gap-1.5">
+                                {!isPeriodToggle && (
+                                  <span>{currObj.symbol} {formatVal(item.valor_nuevo, currObj.decimals)}</span>
+                                )}
+                                {item.estado && (
+                                  <span
+                                    className={`text-[9px] font-sans font-bold px-1.5 py-0.5 rounded ${
+                                      item.estado === 'REAL'
+                                        ? 'bg-blue-100 text-blue-700'
+                                        : 'bg-purple-100 text-purple-700'
+                                    }`}
+                                  >
+                                    {item.estado === 'REAL' ? 'REAL' : 'PROY'}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
-                              {diffPct !== null ? (
+                              {isPeriodToggle ? (
+                                <span className="text-[11px] font-sans font-semibold text-slate-500">
+                                  Estado de columna
+                                </span>
+                              ) : diffPct !== null ? (
                                 <span className={`font-bold ${diffPct >= 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
                                   {diffPct >= 0 ? '+' : ''}{diffPct.toFixed(2)}%
                                 </span>
@@ -1137,6 +1411,281 @@ export default function TipoDeCambioPage() {
                 className="px-4 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold transition-colors cursor-pointer"
               >
                 Cerrar
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* 7. MODAL DE CONFIRMACIÓN POR CELDA (REAL vs PROYECTADO) */}
+      {confirmRateDialog && (() => {
+        const currObj = CURRENCIES.find(c => c.key === confirmRateDialog.currency) || CURRENCIES[0];
+        const valueChanged = confirmRateDialog.previousValue !== confirmRateDialog.newValue;
+        const diffPct =
+          valueChanged && confirmRateDialog.previousValue && confirmRateDialog.previousValue > 0
+            ? ((confirmRateDialog.newValue - confirmRateDialog.previousValue) / confirmRateDialog.previousValue) * 100
+            : null;
+
+        return (
+          <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+            <div className="bg-white rounded-3xl shadow-2xl border border-slate-200/90 max-w-lg w-full overflow-hidden animate-in zoom-in-95 duration-150">
+              
+              {/* Header */}
+              <div className="bg-slate-50/80 px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div
+                    className="w-10 h-10 rounded-2xl flex items-center justify-center font-bold shadow-xs"
+                    style={{ backgroundColor: `${currObj.color}18`, color: currObj.color }}
+                  >
+                    <Sliders size={20} />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-black text-slate-900">
+                      Confirmar Cotización ({currObj.code} / USD)
+                    </h3>
+                    <p className="text-xs text-slate-500 font-medium flex items-center gap-1.5">
+                      <span>{currObj.label}</span>
+                      <span>•</span>
+                      <span>{formatFullPeriod(confirmRateDialog.periodo)}</span>
+                      <span
+                        className={`ml-1 text-[10px] font-bold px-1.5 py-0.2 rounded ${
+                          confirmRateDialog.currentEstado === 'REAL'
+                            ? 'bg-blue-100 text-blue-700'
+                            : 'bg-purple-100 text-purple-700'
+                        }`}
+                      >
+                        Actual: {confirmRateDialog.currentEstado === 'REAL' ? 'REAL' : 'PROY'}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setConfirmRateDialog(null)}
+                  className="text-slate-400 hover:text-slate-600 p-1.5 rounded-xl hover:bg-slate-200/60 transition-colors cursor-pointer"
+                  title="Cancelar (Esc)"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Contenido */}
+              <div className="p-6 space-y-4">
+                
+                {/* Tarjeta con el Valor Ingresado */}
+                <div className="bg-slate-50/80 rounded-2xl p-4 border border-slate-200/80 text-center">
+                  <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                    Cotización a registrar (1 USD en {currObj.code})
+                  </span>
+                  <span className="text-3xl font-black text-slate-900 font-mono">
+                    {currObj.symbol} {formatVal(confirmRateDialog.newValue, currObj.decimals)}
+                  </span>
+                  {valueChanged && confirmRateDialog.previousValue !== null ? (
+                    <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-center gap-2">
+                      <span>
+                        Anterior: <strong className="font-mono">{currObj.symbol} {formatVal(confirmRateDialog.previousValue, currObj.decimals)}</strong>
+                      </span>
+                      {diffPct !== null && (
+                        <span className={`font-bold font-mono ${diffPct >= 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                          ({diffPct >= 0 ? '+' : ''}{diffPct.toFixed(2)}%)
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-blue-600 font-medium block mt-1">
+                      Mismo valor numérico — solo se actualizará el estado de esta celda
+                    </span>
+                  )}
+                </div>
+
+                {/* Pregunta */}
+                <div className="text-center pt-1">
+                  <p className="text-sm font-bold text-slate-800">
+                    ¿Cómo querés guardar {currObj.code} para {formatFullPeriod(confirmRateDialog.periodo)}?
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Seleccioná si esta cotización es un cierre oficial o una proyección:
+                  </p>
+                </div>
+
+                {/* Opciones de Estado */}
+                <div className="grid grid-cols-1 gap-3 pt-1">
+                  
+                  {/* Opción 1: REAL */}
+                  <button
+                    type="button"
+                    onClick={() => handleExecuteSaveCell('REAL')}
+                    className="group p-4 rounded-2xl border-2 border-slate-200 hover:border-blue-600 bg-white hover:bg-blue-50/40 text-left transition-all flex items-start gap-3.5 focus:outline-hidden focus:ring-2 focus:ring-blue-500 shadow-xs hover:shadow-md cursor-pointer"
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 font-bold group-hover:scale-105 transition-transform">
+                      <ShieldCheck size={20} />
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-extrabold text-slate-900 group-hover:text-blue-700">
+                          Guardar como Real (Cerrado)
+                        </span>
+                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+                          REAL
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1 leading-snug">
+                        Cotización oficial confirmada de cierre. Actualizará automáticamente la tarjeta <strong>Último Real</strong> de {currObj.code} y quitará el estado proyectado de esta celda.
+                      </p>
+                    </div>
+                  </button>
+
+                  {/* Opción 2: PROYECTADO */}
+                  <button
+                    type="button"
+                    onClick={() => handleExecuteSaveCell('PROYECTADO')}
+                    className="group p-4 rounded-2xl border-2 border-slate-200 hover:border-purple-600 bg-white hover:bg-purple-50/40 text-left transition-all flex items-start gap-3.5 focus:outline-hidden focus:ring-2 focus:ring-purple-500 shadow-xs hover:shadow-md cursor-pointer"
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 font-bold group-hover:scale-105 transition-transform">
+                      <TrendingUp size={20} />
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-extrabold text-slate-900 group-hover:text-purple-700">
+                          Guardar como Proyectado (Forecast)
+                        </span>
+                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
+                          PROY
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1 leading-snug">
+                        Estimación para proyecciones y simulaciones futuras. Conservará el resaltado violeta y la etiqueta <strong>PROY</strong> en esta celda.
+                      </p>
+                    </div>
+                  </button>
+
+                </div>
+
+              </div>
+
+              {/* Footer */}
+              <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-100 flex items-center justify-between text-xs">
+                <span className="text-[11px] text-slate-400">
+                  Podrás volver a cambiar el valor o el estado en cualquier momento.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmRateDialog(null)}
+                  className="px-3.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-200/50 text-slate-600 font-semibold transition-colors cursor-pointer"
+                >
+                  Cancelar (Esc)
+                </button>
+              </div>
+
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 8. MODAL DE CONFIRMACIÓN POR COLUMNA (MES COMPLETO REAL <-> PROYECTADO) */}
+      {confirmPeriodDialog && (
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200/90 max-w-md w-full overflow-hidden animate-in zoom-in-95 duration-150">
+            
+            {/* Header */}
+            <div className="bg-slate-50/80 px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-2xl flex items-center justify-center font-bold shadow-xs ${
+                    confirmPeriodDialog.targetEstado === 'REAL'
+                      ? 'bg-blue-100 text-blue-700'
+                      : 'bg-purple-100 text-purple-700'
+                  }`}
+                >
+                  {confirmPeriodDialog.targetEstado === 'REAL' ? <ShieldCheck size={20} /> : <TrendingUp size={20} />}
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-slate-900">
+                    {confirmPeriodDialog.targetEstado === 'REAL'
+                      ? `Cerrar ${formatFullPeriod(confirmPeriodDialog.row.periodo)} como REAL`
+                      : `Pasar ${formatFullPeriod(confirmPeriodDialog.row.periodo)} a PROYECTADO`}
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium">
+                    Acción rápida sobre toda la columna del mes
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmPeriodDialog(null)}
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-xl hover:bg-slate-200/60 transition-colors cursor-pointer"
+                title="Cancelar (Esc)"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Contenido */}
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {confirmPeriodDialog.targetEstado === 'REAL' ? (
+                  <>
+                    Se marcarán <strong>todas las monedas</strong> de <strong>{formatFullPeriod(confirmPeriodDialog.row.periodo)}</strong> como <strong className="text-blue-700">REAL (Cerrado)</strong> manteniendo sus cotizaciones actuales y actualizando los KPIs superiores:
+                  </>
+                ) : (
+                  <>
+                    Se marcarán <strong>todas las monedas</strong> de <strong>{formatFullPeriod(confirmPeriodDialog.row.periodo)}</strong> nuevamente como <strong className="text-purple-700">PROYECTADO (PROY)</strong> manteniendo sus cotizaciones actuales:
+                  </>
+                )}
+              </p>
+
+              {/* Resumen de los 5 valores vigentes de ese mes */}
+              <div className="bg-slate-50 rounded-2xl border border-slate-200/80 divide-y divide-slate-200/70 overflow-hidden">
+                {CURRENCIES.map(c => {
+                  const val = confirmPeriodDialog.row[c.key] as number | null;
+                  const currSt = getCellEstado(confirmPeriodDialog.row, c.key);
+                  return (
+                    <div key={c.key} className="px-3.5 py-2 flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <CountryFlag code={c.country} size="xs" />
+                        <span className="font-bold text-slate-800">{c.code}</span>
+                        <span className="text-slate-400 text-[11px]">({c.label})</span>
+                      </div>
+                      <div className="flex items-center gap-2 font-mono">
+                        <span className="font-bold text-slate-900">
+                          {val !== null ? `${c.symbol} ${formatVal(val, c.decimals)}` : '—'}
+                        </span>
+                        <span
+                          className={`text-[9px] font-sans font-bold px-1.5 py-0.2 rounded ${
+                            currSt === 'REAL' ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'
+                          }`}
+                        >
+                          {currSt === 'REAL' ? 'REAL' : 'PROY'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-100 flex items-center justify-end gap-2.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setConfirmPeriodDialog(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-200/60 text-slate-600 font-semibold transition-colors cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleExecuteTogglePeriod}
+                className={`px-4 py-2 rounded-xl font-bold text-white shadow-xs transition-all cursor-pointer active:scale-95 ${
+                  confirmPeriodDialog.targetEstado === 'REAL'
+                    ? 'bg-blue-600 hover:bg-blue-700'
+                    : 'bg-purple-600 hover:bg-purple-700'
+                }`}
+              >
+                {confirmPeriodDialog.targetEstado === 'REAL'
+                  ? 'Confirmar: Todo el mes REAL'
+                  : 'Confirmar: Todo el mes PROY'}
               </button>
             </div>
 
