@@ -351,23 +351,22 @@ export default function DirectorioClientesPage() {
         if (p && p > escMap[sid].max) escMap[sid].max = p;
       });
 
-      // Obtener tramos vigentes (último período REAL) para cada seller
+      // Obtener la última escala real disponible hasta el mes actual en Argentina.
+      const currentMonthPeriod = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric', month: '2-digit'
+      }).format(new Date()) + '-01';
       Object.keys(escMap).forEach(sid => {
         const sellerEscalas = escalas.filter((e: any) => String(e.seller_id) === sid);
         if (sellerEscalas.length > 0) {
           // Priorizar el último período con estado REAL <= período actual para reflejar la escala vigente real y no proyecciones a 12 meses
-          const currentMonthPeriod = '2026-10-01';
           const validRealEscalas = sellerEscalas.filter((e: any) => e.estado === 'REAL' && e.periodo <= currentMonthPeriod);
-          const realEscalas = sellerEscalas.filter((e: any) => e.estado === 'REAL');
           const targetP = validRealEscalas.length > 0
             ? validRealEscalas.reduce((max: string, e: any) => (e.periodo > max ? e.periodo : max), validRealEscalas[0].periodo)
-            : (realEscalas.length > 0
-                ? realEscalas.reduce((max: string, e: any) => (e.periodo > max ? e.periodo : max), realEscalas[0].periodo)
-                : (sellerEscalas.find((e: any) => e.periodo <= currentMonthPeriod)?.periodo || escMap[sid].max));
+            : sellerEscalas.find((e: any) => e.periodo <= currentMonthPeriod)?.periodo;
 
           escMap[sid].currentPeriod = targetP;
           escMap[sid].currentTiers = sellerEscalas
-            .filter((e: any) => e.periodo === targetP)
+            .filter((e: any) => e.periodo === targetP && (validRealEscalas.length === 0 || e.estado === 'REAL'))
             .sort((a: any, b: any) => (a.monto_objetivo || 0) - (b.monto_objetivo || 0));
         }
       });
@@ -1185,7 +1184,7 @@ export default function DirectorioClientesPage() {
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
                     <Layers className="w-4 h-4 text-[#4981fb]" />
-                    Tramos de Escala Vigente ({selectedSeller.escInfo?.currentPeriod || selectedSeller.escInfo?.max || 'Actual'})
+                    Tramos de escala ({selectedSeller.escInfo?.currentPeriod || 'Sin datos vigentes'}{selectedSeller.escInfo?.currentTiers?.length > 0 ? ` · ${selectedSeller.escInfo.currentTiers[0].estado || 'Sin estado'}` : ''})
                   </h3>
                   <span className="text-[11px] font-mono text-slate-400">
                     Moneda de matriz: <strong>{selectedSeller.rules.monedaEscala}</strong>
@@ -1221,7 +1220,7 @@ export default function DirectorioClientesPage() {
                   </div>
                 ) : (
                   <p className="text-xs text-slate-400 italic p-3 bg-slate-50 rounded-xl border border-slate-200 text-center">
-                    Escala calculada mediante regla fija especial (ver sección de regla comercial arriba).
+                    No hay tramos disponibles hasta el mes actual. Consultá la regla comercial de la cuenta.
                   </p>
                 )}
               </div>
