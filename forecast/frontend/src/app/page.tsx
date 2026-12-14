@@ -8,7 +8,7 @@ import { ExportData } from "@/lib/exportUtils";
 import { useCurrentGmv } from "@/lib/useCurrentGmv";
 
 export default function DashboardPage() {
-  const { period: currentPeriod, bySeller: dailyGmv, closedBySeller } = useCurrentGmv(supabase);
+  const { period: currentPeriod, bySeller: dailyGmv, closedBySeller } = useCurrentGmv();
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [sellers, setSellers] = useState<any[]>([]);

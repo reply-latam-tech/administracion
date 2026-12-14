@@ -331,7 +331,7 @@ export default function FacturacionPage() {
   // Estacionalidad y Proyecciones Dinámicas ML
   const [estMensual, setEstMensual] = useState<any[]>(() => facturacionCache?.estMensual || []);
   const [estDiaria, setEstDiaria] = useState<any[]>(() => facturacionCache?.estDiaria || []);
-  const { period: currentPeriodoMes, bySeller: seguimientoDiarioMap, closedBySeller } = useCurrentGmv(supabase);
+  const { period: currentPeriodoMes, bySeller: seguimientoDiarioMap, closedBySeller } = useCurrentGmv();
   const projectedPeriods = useMemo(() => {
     const periods = new Set<string>(rawFacturacion.filter(row =>
       row.estado === 'PROYECTADO' && (row.periodo !== currentPeriodoMes || closedBySeller[String(row.seller_id)] == null)

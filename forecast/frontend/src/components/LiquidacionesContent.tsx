@@ -71,7 +71,7 @@ interface CountryMeta {
 }
 
 function MetasFacturacionContent({ directorySellerId }: { directorySellerId?: string }) {
-  const { period: currentPeriod, bySeller: dailyGmv } = useCurrentGmv(supabase, !directorySellerId);
+  const { period: currentPeriod, bySeller: dailyGmv } = useCurrentGmv(!directorySellerId);
   const [currentScales, setCurrentScales] = useState<any[]>([]);
   const [loadError, setLoadError] = useState(false);
   const { rates } = useExchangeRates();
