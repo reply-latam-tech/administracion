@@ -270,6 +270,7 @@ async function main() {
     
   } catch (err) {
     console.error("Error global:", err);
+    process.exitCode = 1;
   }
 }
 

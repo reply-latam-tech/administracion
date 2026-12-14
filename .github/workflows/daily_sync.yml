@@ -27,3 +27,15 @@ jobs:
           # Navegamos al directorio del script y lo ejecutamos
           cd forecast/poc_api
           node sync_daily_all.js
+
+      - name: Recalibrate daily seasonality
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --request POST "${SUPABASE_URL%/}/rest/v1/rpc/recalibrar_estacionalidad_diaria" \
+            --header "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            --header "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            --header "Content-Type: application/json" \
+            --data '{}'
