@@ -5,8 +5,10 @@ import { supabase } from "@/lib/supabase";
 import ReactECharts from 'echarts-for-react';
 import TableExportButton from "@/components/TableExportButton";
 import { ExportData } from "@/lib/exportUtils";
+import { useCurrentGmv } from "@/lib/useCurrentGmv";
 
 export default function DashboardPage() {
+  const { period: currentPeriod, bySeller: dailyGmv, closedBySeller } = useCurrentGmv(supabase);
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [sellers, setSellers] = useState<any[]>([]);
@@ -125,7 +127,9 @@ export default function DashboardPage() {
             days.sort((a: any, b: any) => a.dias_transcurridos - b.dias_transcurridos);
             let selectedDayRow = null;
             if (viewMode === 'CIERRE') {
-              selectedDayRow = days[days.length - 1];
+              selectedDayRow = monthSortMap[m] === currentPeriod.slice(0, 7)
+                ? dailyGmv[String(sId)] ?? days[days.length - 1]
+                : days[days.length - 1];
             } else {
               selectedDayRow = days.find((d: any) => d.dias_transcurridos === currentDay);
               if (!selectedDayRow) {
@@ -143,7 +147,9 @@ export default function DashboardPage() {
 
             rowData.monthsData[m] = {
               facturacion: selectedDayRow.facturacion_acumulada_mes,
-              proyeccion: selectedDayRow.proyeccion_fin_mes,
+              proyeccion: viewMode === 'CIERRE' && monthSortMap[m] === currentPeriod.slice(0, 7)
+                ? closedBySeller[String(sId)] ?? Math.round(Number(selectedDayRow.proyeccion_fin_mes))
+                : selectedDayRow.proyeccion_fin_mes,
               variation: variation
             };
           }
@@ -153,7 +159,7 @@ export default function DashboardPage() {
     });
 
     return { rows, months: monthsArr };
-  }, [allSeguimiento, sellers, viewMode]);
+  }, [allSeguimiento, sellers, viewMode, currentPeriod, dailyGmv, closedBySeller]);
 
   // Datos para exportar la matriz
   const getTableExportData = (): ExportData => {

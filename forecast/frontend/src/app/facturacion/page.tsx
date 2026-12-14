@@ -41,6 +41,7 @@ import {
   ReferenceLine 
 } from 'recharts';
 import { convertCurrency, formatMoney, getRateToUSD } from '@/lib/exchangeRates';
+import { useCurrentGmv } from '@/lib/useCurrentGmv';
 import { useExchangeRates } from '@/context/ExchangeRateContext';
 import TableExportButton from '@/components/TableExportButton';
 import AuditTooltip from '@/components/AuditTooltip';
@@ -89,7 +90,6 @@ let facturacionCache: {
   facturacion: any[];
   estMensual: any[];
   estDiaria: any[];
-  seguimientoDiarioMap?: Record<string, any>;
   timestamp: number;
 } | null = null;
 
@@ -209,7 +209,7 @@ export default function FacturacionPage() {
       numInput,
       rowMonedaOrigen,
       displayMoneda,
-      currentEstado: currentEstado || (periodo < '2026-11-01' ? 'REAL' : 'PROYECTADO')
+      currentEstado: currentEstado || (periodo < currentPeriodoMes ? 'REAL' : 'PROYECTADO')
     });
   };
 
@@ -331,7 +331,14 @@ export default function FacturacionPage() {
   // Estacionalidad y Proyecciones Dinámicas ML
   const [estMensual, setEstMensual] = useState<any[]>(() => facturacionCache?.estMensual || []);
   const [estDiaria, setEstDiaria] = useState<any[]>(() => facturacionCache?.estDiaria || []);
-  const [seguimientoDiarioMap, setSeguimientoDiarioMap] = useState<Record<string, any>>(() => facturacionCache?.seguimientoDiarioMap || {});
+  const { period: currentPeriodoMes, bySeller: seguimientoDiarioMap, closedBySeller } = useCurrentGmv(supabase);
+  const projectedPeriods = useMemo(() => {
+    const periods = new Set<string>(rawFacturacion.filter(row =>
+      row.estado === 'PROYECTADO' && (row.periodo !== currentPeriodoMes || closedBySeller[String(row.seller_id)] == null)
+    ).map(row => row.periodo));
+    if (Object.keys(seguimientoDiarioMap).length) periods.add(currentPeriodoMes);
+    return periods;
+  }, [rawFacturacion, currentPeriodoMes, seguimientoDiarioMap, closedBySeller]);
 
   useEffect(() => {
     async function fetchData() {
@@ -341,7 +348,7 @@ export default function FacturacionPage() {
       }
       try {
         // Ejecución concurrente en paralelo (Promise.all) con selección de columnas optimizada
-        const [sellersRes, factRes, estMensualRes, estDiariaRes, segDiarioRes] = await Promise.all([
+        const [sellersRes, factRes, estMensualRes, estDiariaRes] = await Promise.all([
           supabase
             .from('dim_sellers')
             .select('*'),
@@ -355,12 +362,7 @@ export default function FacturacionPage() {
             .select('seller_id, mes, indice_peso'),
           supabase
             .from('estacionalidad_diaria')
-            .select('seller_id, tipo, llave, indice_peso'),
-          supabase
-            .from('seguimiento_diario_proyecciones')
-            .select('seller_id, fecha, facturacion_acumulada_mes, promedio_diario, proyeccion_fin_mes, dias_transcurridos')
-            .gte('fecha', '2026-11-01')
-            .order('fecha', { ascending: false })
+            .select('seller_id, tipo, llave, indice_peso')
         ]);
 
         if (sellersRes.error) console.error('Error sellers:', sellersRes.error);
@@ -371,22 +373,12 @@ export default function FacturacionPage() {
         const estMensualData = estMensualRes.data || [];
         const estDiariaData = estDiariaRes.data || [];
 
-        // Armar mapa de proyecciones dinámicas diarias indexado por seller_id
-        const segMap: Record<string, any> = {};
-        (segDiarioRes.data || []).forEach((row: any) => {
-          const sid = String(row.seller_id);
-          if (!segMap[sid]) {
-            segMap[sid] = row;
-          }
-        });
-
         // Guardar en cache en memoria
         facturacionCache = {
           sellers: sellersData,
           facturacion: factData,
           estMensual: estMensualData,
           estDiaria: estDiariaData,
-          seguimientoDiarioMap: segMap,
           timestamp: Date.now()
         };
 
@@ -394,7 +386,6 @@ export default function FacturacionPage() {
         setRawFacturacion(factData);
         setEstMensual(estMensualData);
         setEstDiaria(estDiariaData);
-        setSeguimientoDiarioMap(segMap);
       } catch (err) {
         console.error('Error global cargando datos:', err);
       } finally {
@@ -456,7 +447,11 @@ export default function FacturacionPage() {
     });
 
     // Dinamización en vivo del mes corriente con seguimiento diario de Mercado Libre
-    const currentPeriodoMes = '2026-11-01';
+    for (const [sId, value] of Object.entries(closedBySeller)) {
+      (rawMap[sId] ??= {})[currentPeriodoMes] = value;
+      (rawStateMap[sId] ??= {})[currentPeriodoMes] = 'REAL';
+      periodosSet.add(currentPeriodoMes);
+    }
     Object.keys(seguimientoDiarioMap).forEach(sId => {
       const segItem = seguimientoDiarioMap[sId];
       if (segItem && segItem.proyeccion_fin_mes != null) {
@@ -464,6 +459,7 @@ export default function FacturacionPage() {
         if (!rawStateMap[sId]) rawStateMap[sId] = {};
         // Solo aplicar si el mes no está cerrado como REAL
         if (rawStateMap[sId][currentPeriodoMes] !== 'REAL') {
+          periodosSet.add(currentPeriodoMes);
           rawMap[sId][currentPeriodoMes] = Math.round(Number(segItem.proyeccion_fin_mes));
           rawStateMap[sId][currentPeriodoMes] = 'PROYECTADO';
         }
@@ -531,7 +527,7 @@ export default function FacturacionPage() {
             varA = displayPrevYearVal > 0 ? (displayVal - displayPrevYearVal) / displayPrevYearVal : 0;
           }
 
-          const isCurrentProyMonth = p.startsWith('2026-11');
+          const isCurrentProyMonth = p === currentPeriodoMes && rawStateMap[sId]?.[p] !== 'REAL';
           const segInfo = isCurrentProyMonth ? seguimientoDiarioMap[sId] : null;
 
           sObj.months[p] = {
@@ -741,7 +737,7 @@ export default function FacturacionPage() {
       chartDataset,
       chartSellerNames: Array.from(chartSellerNames)
     };
-  }, [rawSellers, rawFacturacion, currencyView, selectedCountryFilter, searchTerm, selectedSeller]);
+  }, [rawSellers, rawFacturacion, currencyView, selectedCountryFilter, searchTerm, selectedSeller, currentPeriodoMes, seguimientoDiarioMap, closedBySeller]);
 
   const visiblePeriodos = useMemo(() => {
     return filterPeriodosList(processedData.sortedPeriodos, periodFilter, range24M);
@@ -972,7 +968,7 @@ export default function FacturacionPage() {
       'Moneda Reportada',
       'Estado',
       'Fecha Alta',
-      ...periodos.map(p => `${formatMonthStr(p)}${p >= '2026-11-01' ? ' (PROY)' : ''}`)
+      ...periodos.map(p => `${formatMonthStr(p)}${projectedPeriods.has(p) ? ' (PROY)' : ''}`)
     ];
 
     const rows: (string | number)[][] = [];
@@ -1308,7 +1304,7 @@ export default function FacturacionPage() {
                   Seller / Cliente
                 </th>
                 {visiblePeriodos.map((p) => {
-                  const isProj = p >= '2026-11-01';
+                  const isProj = projectedPeriods.has(p);
                   return (
                     <th key={p} scope="col" className={`px-4 py-3 font-bold text-right whitespace-nowrap min-w-[140px] border-l border-b border-slate-200 sticky top-0 z-20 ${isProj ? 'bg-orange-50/95 text-orange-950' : 'bg-slate-100 text-slate-700'}`}>
                       <div className="flex flex-col items-end">
@@ -1438,7 +1434,7 @@ export default function FacturacionPage() {
                             
                             {visiblePeriodos.map((p) => {
                               const cellData = row.months[p];
-                              const isProjected = cellData?.estado ? cellData.estado === 'PROYECTADO' : p >= '2026-11-01';
+                              const isProjected = cellData?.estado ? cellData.estado === 'PROYECTADO' : p >= currentPeriodoMes;
                               const cellKey = `${row.sellerId}_${p}`;
                               const isEditing = editingGmvCell?.sellerId === row.sellerId && editingGmvCell?.periodo === p;
                               const isSavingThis = savingGmvKey === cellKey;

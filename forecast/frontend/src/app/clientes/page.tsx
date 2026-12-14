@@ -28,8 +28,14 @@ import {
   Save
 } from 'lucide-react';
 import TableExportButton from '@/components/TableExportButton';
+import dynamic from 'next/dynamic';
 import { ExportData } from '@/lib/exportUtils';
 import CountryFlag from '@/components/CountryFlag';
+
+const DirectoryLiquidation = dynamic(
+  () => import('@/components/LiquidacionesContent').then(module => module.DirectoryLiquidation),
+  { loading: () => <p role="status">Cargando liquidación…</p> }
+);
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -236,6 +242,7 @@ export default function DirectorioClientesPage() {
   const [selectedPlatform, setSelectedPlatform] = useState('TODAS');
   const [selectedStatus, setSelectedStatus] = useState<'TODOS' | 'ACTIVAS' | 'BAJAS'>('TODOS');
   const [selectedSeller, setSelectedSeller] = useState<any | null>(null);
+  const [fichaTab, setFichaTab] = useState<'caracteristicas' | 'liquidacion'>('caracteristicas');
 
   // Estados de edición de vigencia en modal
   const [isEditingDates, setIsEditingDates] = useState(false);
@@ -423,6 +430,7 @@ export default function DirectorioClientesPage() {
 
   // Sincronizar inputs de edición al seleccionar seller
   useEffect(() => {
+    setFichaTab('caracteristicas');
     if (selectedSeller) {
       setEditFechaIngreso(selectedSeller.fechaIngreso || '');
       setEditFechaEgreso(selectedSeller.fechaEgreso || '');
@@ -991,7 +999,19 @@ export default function DirectorioClientesPage() {
               </button>
             </div>
 
-            {/* Cuerpo del Modal */}
+            <nav aria-label="Ficha de la cuenta" className="flex gap-5 border-b border-slate-200 bg-white px-6">
+              <button type="button" aria-pressed={fichaTab === 'caracteristicas'} onClick={() => setFichaTab('caracteristicas')} className="border-b-2 border-transparent py-3 text-xs font-bold text-slate-500 aria-pressed:border-blue-600 aria-pressed:text-blue-700">
+                Características
+              </button>
+              <button type="button" aria-pressed={fichaTab === 'liquidacion'} onClick={() => setFichaTab('liquidacion')} className="border-b-2 border-transparent py-3 text-xs font-bold text-slate-500 aria-pressed:border-blue-600 aria-pressed:text-blue-700">
+                Última liquidación real
+              </button>
+            </nav>
+            {fichaTab === 'liquidacion' ? (
+              <div className="flex-1 overflow-y-auto p-6 text-xs text-slate-700">
+                <DirectoryLiquidation sellerId={String(selectedSeller.id_seller)} />
+              </div>
+            ) : (
             <div className="p-6 overflow-y-auto space-y-6 flex-1 text-slate-700 text-xs">
               
               {/* Tarjeta de Ciclo de Vida & Vigencia (Alta y Baja) */}
@@ -1275,6 +1295,7 @@ export default function DirectorioClientesPage() {
 
             </div>
 
+            )}
             {/* Footer del Modal */}
             <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
               <span className="text-[11px] text-slate-400 font-mono">
