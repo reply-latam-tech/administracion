@@ -41,6 +41,7 @@ import {
 } from 'recharts';
 import { getRateToUSD, formatMoney, convertCurrency } from '@/lib/exchangeRates';
 import { useCurrentGmv } from '@/lib/useCurrentGmv';
+import CurrentGmvNotice from '@/components/CurrentGmvNotice';
 import LatestRealLiquidation from '@/components/LatestRealLiquidation';
 import { useExchangeRates } from '@/context/ExchangeRateContext';
 import TableExportButton from '@/components/TableExportButton';
@@ -71,7 +72,7 @@ interface CountryMeta {
 }
 
 function MetasFacturacionContent({ directorySellerId }: { directorySellerId?: string }) {
-  const { period: currentPeriod, bySeller: dailyGmv } = useCurrentGmv(!directorySellerId);
+  const { period: currentPeriod, bySeller: dailyGmv, error: gmvError } = useCurrentGmv(!directorySellerId);
   const [currentScales, setCurrentScales] = useState<any[]>([]);
   const [loadError, setLoadError] = useState(false);
   const { rates } = useExchangeRates();
@@ -2541,6 +2542,7 @@ function MetasFacturacionContent({ directorySellerId }: { directorySellerId?: st
 
   return (
     <div className="space-y-6 pb-12 w-full h-full flex flex-col">
+      <CurrentGmvNotice error={gmvError} />
       {/* 1. Header con Títulos y Tabs de Navegación */}
       <div className="flex flex-col gap-4 shrink-0">
         <div className="flex flex-col md:flex-row md:items-center justify-between bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs gap-4">

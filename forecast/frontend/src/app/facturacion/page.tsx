@@ -42,6 +42,7 @@ import {
 } from 'recharts';
 import { convertCurrency, formatMoney, getRateToUSD } from '@/lib/exchangeRates';
 import { useCurrentGmv } from '@/lib/useCurrentGmv';
+import CurrentGmvNotice from '@/components/CurrentGmvNotice';
 import { useExchangeRates } from '@/context/ExchangeRateContext';
 import TableExportButton from '@/components/TableExportButton';
 import AuditTooltip from '@/components/AuditTooltip';
@@ -331,7 +332,7 @@ export default function FacturacionPage() {
   // Estacionalidad y Proyecciones Dinámicas ML
   const [estMensual, setEstMensual] = useState<any[]>(() => facturacionCache?.estMensual || []);
   const [estDiaria, setEstDiaria] = useState<any[]>(() => facturacionCache?.estDiaria || []);
-  const { period: currentPeriodoMes, bySeller: seguimientoDiarioMap, closedBySeller } = useCurrentGmv();
+  const { period: currentPeriodoMes, bySeller: seguimientoDiarioMap, closedBySeller, error: gmvError } = useCurrentGmv();
   const projectedPeriods = useMemo(() => {
     const periods = new Set<string>(rawFacturacion.filter(row =>
       row.estado === 'PROYECTADO' && (row.periodo !== currentPeriodoMes || closedBySeller[String(row.seller_id)] == null)
@@ -1021,6 +1022,7 @@ export default function FacturacionPage() {
 
   return (
     <div className="space-y-6 pb-12 w-full h-full overflow-y-auto flex flex-col pr-2">
+      <CurrentGmvNotice error={gmvError} />
       {/* 1. Header con Controles de Moneda y Variación */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex flex-col lg:flex-row justify-between lg:items-center gap-4 shrink-0">
         <div>
