@@ -177,6 +177,8 @@ async function main() {
     const toIso = toDate.toISOString();
     console.log(`Time window for sync: ${fromIso} to ${toIso}`);
     
+    const syncedApiSellerIds = [];
+
     for (const seller of sellers) {
         const SELLER_ID = seller.id_seller;
         // Mapeo si el ID en Supabase difiere del seller ID real en Mercado Libre
@@ -265,17 +267,18 @@ async function main() {
         }
         
         console.log(`--> ✅ Completado! Órdenes upserted: ${totalInserted}`);
+        syncedApiSellerIds.push(Number(SELLER_ID));
     }
     
     // 3. Sincronizar automáticamente la proyección fin de mes con public.facturacion (si aplica)
-    await syncFacturacionProyectada(targetSellerArg);
+    await syncFacturacionProyectada(targetSellerArg, syncedApiSellerIds);
     
   } catch (err) {
     console.error("Error global:", err);
   }
 }
 
-async function syncFacturacionProyectada(targetSellerId = null) {
+async function syncFacturacionProyectada(targetSellerId = null, syncedApiSellerIds = []) {
     console.log(`\n===========================================`);
     console.log(`3. Sincronizando proyecciones con public.facturacion (Camino 2)${targetSellerId ? ' para seller ' + targetSellerId : ''}...`);
 
@@ -459,6 +462,51 @@ async function syncFacturacionProyectada(targetSellerId = null) {
                     console.log(`--> Seller ${sellerId} [${p.fecha}]: insertado $${nuevoValor.toLocaleString('es-AR')} (PROYECTADO)`);
                 } else {
                     console.error(`--> Error insertando seller ${sellerId}:`, await insertRes.text());
+                }
+            }
+        }
+
+        // Para cuentas API conectadas sin órdenes en el mes corriente (sin fila en seguimiento_diario_proyecciones),
+        // poner su proyección en $0 en lugar de conservar un forecast estático viejo.
+        for (const apiSid of syncedApiSellerIds) {
+            if (targetSellerId && String(apiSid) !== String(targetSellerId)) continue;
+            if (latestProy.has(apiSid)) continue;
+
+            const existing = currentFactMap.get(apiSid);
+            if (existing && existing.estado === 'REAL') {
+                skippedRealCount++;
+                continue;
+            }
+            if (existing && Number(existing.valor_facturado) === 0) continue;
+
+            const prevVal = prevMap.get(apiSid);
+            const varM = prevVal && prevVal > 0 ? -1 : 0;
+
+            if (existing) {
+                const patchRes = await fetch(
+                    `${SUPABASE_URL}/rest/v1/facturacion?id=eq.${existing.id}`,
+                    {
+                        method: 'PATCH',
+                        headers: { ...authHeaders, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+                        body: JSON.stringify({ valor_facturado: 0, variacion_mensual: varM })
+                    }
+                );
+                if (patchRes.ok) {
+                    updatedCount++;
+                    console.log(`--> Seller ${apiSid} [sin órdenes en ${currentPeriod}]: de $${Number(existing.valor_facturado).toLocaleString('es-AR')} a $0`);
+                }
+            } else {
+                const insertRes = await fetch(
+                    `${SUPABASE_URL}/rest/v1/facturacion`,
+                    {
+                        method: 'POST',
+                        headers: { ...authHeaders, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+                        body: JSON.stringify({ seller_id: apiSid, periodo: currentPeriod, valor_facturado: 0, variacion_mensual: varM, estado: 'PROYECTADO' })
+                    }
+                );
+                if (insertRes.ok) {
+                    insertedCount++;
+                    console.log(`--> Seller ${apiSid} [sin órdenes en ${currentPeriod}]: insertado $0 (PROYECTADO)`);
                 }
             }
         }
