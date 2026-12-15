@@ -182,7 +182,8 @@ async function main() {
         // Mapeo si el ID en Supabase difiere del seller ID real en Mercado Libre
         const SELLER_MELI_MAP = {
             942368053: "1529028605", // Newsan Chile ML -> INTSAN_CHILE en Mercado Libre Chile
-            308973138: "2587221833"  // Newsan Motorola -> TIENDAMOTOROLAOFICIAL en Mercado Libre Argentina
+            308973138: "2587221833", // Newsan Motorola -> TIENDAMOTOROLAOFICIAL en Mercado Libre Argentina
+            901000002: "1090278968"  // Granix -> ASAS8562407 / AAADSGRANIX en Mercado Libre Argentina
         };
         const meliSellerId = SELLER_MELI_MAP[SELLER_ID] || SELLER_ID;
 
