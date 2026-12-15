@@ -333,13 +333,6 @@ export default function FacturacionPage() {
   const [estMensual, setEstMensual] = useState<any[]>(() => facturacionCache?.estMensual || []);
   const [estDiaria, setEstDiaria] = useState<any[]>(() => facturacionCache?.estDiaria || []);
   const { period: currentPeriodoMes, bySeller: seguimientoDiarioMap, closedBySeller, error: gmvError } = useCurrentGmv();
-  const projectedPeriods = useMemo(() => {
-    const periods = new Set<string>(rawFacturacion.filter(row =>
-      row.estado === 'PROYECTADO' && (row.periodo !== currentPeriodoMes || closedBySeller[String(row.seller_id)] == null)
-    ).map(row => row.periodo));
-    if (Object.keys(seguimientoDiarioMap).length) periods.add(currentPeriodoMes);
-    return periods;
-  }, [rawFacturacion, currentPeriodoMes, seguimientoDiarioMap, closedBySeller]);
 
   useEffect(() => {
     async function fetchData() {
@@ -978,6 +971,24 @@ export default function FacturacionPage() {
     });
     return list;
   }, [processedData.countriesData, selectedCountryFilter, searchTerm]);
+
+  // Calcular qué columnas son proyectadas en función de las cuentas visibles (respeta filtro de país y búsqueda)
+  const projectedPeriods = useMemo(() => {
+    const periods = new Set<string>();
+    const visibleSellers = countriesToDisplay.flatMap(cCode =>
+      (processedData.countriesData[cCode]?.sellers || []).filter(s =>
+        !searchTerm.trim() || s.sellerName.toLowerCase().includes(searchTerm.toLowerCase())
+      )
+    );
+    visibleSellers.forEach(s => {
+      Object.entries(s.months || {}).forEach(([p, cell]: [string, any]) => {
+        if (cell && cell.estado === 'PROYECTADO') {
+          periods.add(p);
+        }
+      });
+    });
+    return periods;
+  }, [countriesToDisplay, processedData.countriesData, searchTerm]);
 
   // Obtener datos para exportar de la matriz de facturación GMV
   const getFacturacionExportData = (): ExportData => {
