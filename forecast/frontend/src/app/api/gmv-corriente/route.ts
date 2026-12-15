@@ -20,14 +20,26 @@ export async function GET(request: Request) {
 
   try {
     for (let offset = 0; ; offset += 1000) {
-      const { data, error } = await supabaseAdmin.from('seguimiento_diario_proyecciones')
-        .select('seller_id, fecha, currency_id, facturacion_acumulada_mes, promedio_diario, dias_transcurridos, proyeccion_fin_mes')
-        .gte('fecha', period).lt('fecha', nextPeriod).not('proyeccion_fin_mes', 'is', null)
-        .order('fecha', { ascending: false }).order('seller_id')
-        .range(offset, offset + 999);
-      if (error) throw error;
-      for (const row of data) snapshot.bySeller[String(row.seller_id)] ??= row;
-      if (data.length < 1000) break;
+      let pageData: any[] | null = null;
+      let lastError: any = null;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const { data, error } = await supabaseAdmin.from('seguimiento_diario_proyecciones')
+          .select('seller_id, fecha, currency_id, facturacion_acumulada_mes, promedio_diario, dias_transcurridos, proyeccion_fin_mes')
+          .gte('fecha', period).lt('fecha', nextPeriod).not('proyeccion_fin_mes', 'is', null)
+          .order('fecha', { ascending: false }).order('seller_id')
+          .range(offset, offset + 999);
+        if (!error) {
+          pageData = data || [];
+          break;
+        }
+        lastError = error;
+        if (attempt < 2) {
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+      }
+      if (!pageData) throw lastError;
+      for (const row of pageData) snapshot.bySeller[String(row.seller_id)] ??= row;
+      if (pageData.length < 1000) break;
     }
 
     for (let offset = 0; ; offset += 1000) {

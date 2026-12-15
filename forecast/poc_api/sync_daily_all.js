@@ -307,109 +307,164 @@ async function syncFacturacionProyectada(targetSellerId = null) {
     try {
         const now = new Date();
         const dStr = now.toLocaleDateString("en-CA", { timeZone: "America/Argentina/Buenos_Aires" });
-        const [year, month] = dStr.split("-");
-        const currentPeriod = `${year}-${month}-01`;
+        const [yearStr, monthStr] = dStr.split("-");
+        const yearNum = parseInt(yearStr, 10);
+        const monthNum = parseInt(monthStr, 10);
+        const currentPeriod = `${yearStr}-${monthStr}-01`;
 
-        let prevYear = parseInt(year, 10);
-        let prevMonth = parseInt(month, 10) - 1;
-        if (prevMonth === 0) {
-            prevMonth = 12;
-            prevYear -= 1;
-        }
+        const nextYear = monthNum === 12 ? yearNum + 1 : yearNum;
+        const nextMonth = monthNum === 12 ? 1 : monthNum + 1;
+        const nextPeriod = `${nextYear}-${String(nextMonth).padStart(2, '0')}-01`;
+
+        const prevYear = monthNum === 1 ? yearNum - 1 : yearNum;
+        const prevMonth = monthNum === 1 ? 12 : monthNum - 1;
         const prevPeriod = `${prevYear}-${String(prevMonth).padStart(2, '0')}-01`;
 
-        // Obtener la fecha más reciente registrada en el mes actual
-        const maxDateRes = await fetch(
-            `${SUPABASE_URL}/rest/v1/seguimiento_diario_proyecciones?select=fecha&fecha=gte.${currentPeriod}&order=fecha.desc&limit=1`,
-            {
-                headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
-            }
-        );
-        const maxDateRows = maxDateRes.ok ? await maxDateRes.json() : [];
-        const maxFecha = maxDateRows[0]?.fecha;
+        const authHeaders = {
+            'apikey': SUPABASE_KEY,
+            'Authorization': `Bearer ${SUPABASE_KEY}`
+        };
 
-        // Quedarse con la proyección más reciente por seller
-        const latestProy = new Map();
-        if (maxFecha) {
-            const proyRes = await fetch(
-                `${SUPABASE_URL}/rest/v1/seguimiento_diario_proyecciones?select=seller_id,fecha,proyeccion_fin_mes&fecha=eq.${maxFecha}`,
-                {
-                    headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
+        // Consultar todas las proyecciones diarias del mes corriente (con cota superior lt nextPeriod
+        // para evitar timeouts de Postgres y cubrir sellers cuyo último pedido sea de un día anterior)
+        const fetchPageWithRetry = async (offset, limit) => {
+            const queryUrl =
+                `${SUPABASE_URL}/rest/v1/seguimiento_diario_proyecciones` +
+                `?select=seller_id,fecha,proyeccion_fin_mes` +
+                `&fecha=gte.${currentPeriod}&fecha=lt.${nextPeriod}` +
+                `&proyeccion_fin_mes=not.is.null` +
+                `&order=fecha.desc,seller_id.asc` +
+                `&offset=${offset}&limit=${limit}`;
+
+            let lastErr = null;
+            for (let attempt = 1; attempt <= 3; attempt++) {
+                try {
+                    const res = await fetch(queryUrl, { headers: authHeaders });
+                    if (res.ok) return await res.json();
+                    const errBody = await res.text();
+                    lastErr = new Error(`HTTP ${res.status}: ${errBody}`);
+                } catch (err) {
+                    lastErr = err;
                 }
-            );
-            if (!proyRes.ok) throw new Error("Error consultando seguimiento_diario_proyecciones: " + await proyRes.text());
-            const proys = await proyRes.json();
-            for (const p of proys) {
-                latestProy.set(p.seller_id, p);
+                if (attempt < 3) {
+                    console.log(`--> ⚠️ Reintento ${attempt}/2 consultando seguimiento_diario_proyecciones (offset ${offset})...`);
+                    await sleep(attempt * 2500);
+                }
             }
+            throw new Error(`Error consultando seguimiento_diario_proyecciones: ${lastErr?.message || lastErr}`);
+        };
+
+        // Quedarse con la proyección más reciente de cada seller dentro del mes corriente
+        const latestProy = new Map();
+        const pageSize = 1000;
+        for (let offset = 0; ; offset += pageSize) {
+            const rows = await fetchPageWithRetry(offset, pageSize);
+            for (const p of rows) {
+                if (!latestProy.has(p.seller_id)) {
+                    latestProy.set(p.seller_id, p);
+                }
+            }
+            if (rows.length < pageSize) break;
         }
+
+        console.log(`--> Encontrados ${latestProy.size} sellers con proyección diaria API en ${currentPeriod}.`);
 
         // Obtener facturación previa para calcular variaciones
         const prevRes = await fetch(
-            `${SUPABASE_URL}/rest/v1/facturacion?select=seller_id,valor_facturado&periodo=eq.${prevPeriod}`,
-            {
-                headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
-            }
+            `${SUPABASE_URL}/rest/v1/facturacion?select=seller_id,valor_facturado&periodo=eq.${prevPeriod}&limit=1000`,
+            { headers: authHeaders }
         );
         const prevFacts = prevRes.ok ? await prevRes.json() : [];
         const prevMap = new Map();
         prevFacts.forEach(pf => prevMap.set(pf.seller_id, pf.valor_facturado));
 
-        // Obtener filas de facturacion del mes actual que sean PROYECTADO
+        // Obtener filas existentes de facturacion del mes actual (REAL y PROYECTADO)
         const factRes = await fetch(
-            `${SUPABASE_URL}/rest/v1/facturacion?select=id,seller_id,valor_facturado&periodo=eq.${currentPeriod}&estado=eq.PROYECTADO`,
-            {
-                headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
-            }
+            `${SUPABASE_URL}/rest/v1/facturacion?select=id,seller_id,valor_facturado,estado&periodo=eq.${currentPeriod}&limit=1000`,
+            { headers: authHeaders }
         );
         if (!factRes.ok) throw new Error("Error consultando facturacion: " + await factRes.text());
-        const rawFacts = await factRes.json();
-        const facts = targetSellerId ? rawFacts.filter(f => String(f.seller_id) === String(targetSellerId)) : rawFacts;
+        const currentFacts = await factRes.json();
+        const currentFactMap = new Map();
+        currentFacts.forEach(f => currentFactMap.set(f.seller_id, f));
 
         let updatedCount = 0;
-        for (const f of facts) {
-            const p = latestProy.get(f.seller_id);
-            if (!p || p.proyeccion_fin_mes == null) continue;
+        let insertedCount = 0;
+        let skippedRealCount = 0;
+
+        for (const [sellerId, p] of latestProy.entries()) {
+            if (targetSellerId && String(sellerId) !== String(targetSellerId)) continue;
+            if (p.proyeccion_fin_mes == null) continue;
+
+            const existing = currentFactMap.get(sellerId);
+            if (existing && existing.estado === 'REAL') {
+                skippedRealCount++;
+                continue;
+            }
 
             const nuevoValor = Math.round(Number(p.proyeccion_fin_mes));
-            const prevVal = prevMap.get(f.seller_id);
+            const prevVal = prevMap.get(sellerId);
             let varM = null;
             if (prevVal && prevVal > 0) {
                 varM = parseFloat(((nuevoValor - prevVal) / prevVal).toFixed(4));
             }
 
-            const patchBody = {
-                valor_facturado: nuevoValor
-            };
-            if (varM !== null) {
-                patchBody.variacion_mensual = varM;
-            }
+            if (existing) {
+                const patchBody = { valor_facturado: nuevoValor };
+                if (varM !== null) patchBody.variacion_mensual = varM;
 
-            const patchRes = await fetch(
-                `${SUPABASE_URL}/rest/v1/facturacion?id=eq.${f.id}`,
-                {
-                    method: 'PATCH',
-                    headers: {
-                        'apikey': SUPABASE_KEY,
-                        'Authorization': `Bearer ${SUPABASE_KEY}`,
-                        'Content-Type': 'application/json',
-                        'Prefer': 'return=minimal'
-                    },
-                    body: JSON.stringify(patchBody)
+                const patchRes = await fetch(
+                    `${SUPABASE_URL}/rest/v1/facturacion?id=eq.${existing.id}`,
+                    {
+                        method: 'PATCH',
+                        headers: {
+                            ...authHeaders,
+                            'Content-Type': 'application/json',
+                            'Prefer': 'return=minimal'
+                        },
+                        body: JSON.stringify(patchBody)
+                    }
+                );
+
+                if (patchRes.ok) {
+                    updatedCount++;
+                    console.log(`--> Seller ${sellerId} [${p.fecha}]: de $${Number(existing.valor_facturado).toLocaleString('es-AR')} a $${nuevoValor.toLocaleString('es-AR')} (${varM !== null ? (varM * 100).toFixed(2) + '%' : 's/d'})`);
+                } else {
+                    console.error(`--> Error actualizando seller ${sellerId}:`, await patchRes.text());
                 }
-            );
-
-            if (patchRes.ok) {
-                updatedCount++;
-                console.log(`--> Seller ${f.seller_id}: de $${Number(f.valor_facturado).toLocaleString('es-AR')} a $${nuevoValor.toLocaleString('es-AR')} (${varM !== null ? (varM * 100).toFixed(2) + '%' : 's/d'})`);
             } else {
-                console.error(`--> Error actualizando seller ${f.seller_id}:`, await patchRes.text());
+                const insertRes = await fetch(
+                    `${SUPABASE_URL}/rest/v1/facturacion`,
+                    {
+                        method: 'POST',
+                        headers: {
+                            ...authHeaders,
+                            'Content-Type': 'application/json',
+                            'Prefer': 'return=minimal'
+                        },
+                        body: JSON.stringify({
+                            seller_id: sellerId,
+                            periodo: currentPeriod,
+                            valor_facturado: nuevoValor,
+                            variacion_mensual: varM ?? 0,
+                            estado: 'PROYECTADO'
+                        })
+                    }
+                );
+
+                if (insertRes.ok) {
+                    insertedCount++;
+                    console.log(`--> Seller ${sellerId} [${p.fecha}]: insertado $${nuevoValor.toLocaleString('es-AR')} (PROYECTADO)`);
+                } else {
+                    console.error(`--> Error insertando seller ${sellerId}:`, await insertRes.text());
+                }
             }
         }
 
-        console.log(`--> ✅ Sincronización finalizada: ${updatedCount} sellers actualizados en public.facturacion para el periodo ${currentPeriod}.`);
+        console.log(`--> ✅ Sincronización finalizada para ${currentPeriod}: ${updatedCount} actualizados, ${insertedCount} insertados, ${skippedRealCount} omitidos por estado REAL.`);
     } catch (e) {
         console.error("--> ❌ Error en sincronización de facturación proyectada:", e.message);
+        process.exitCode = 1;
     }
 }
 

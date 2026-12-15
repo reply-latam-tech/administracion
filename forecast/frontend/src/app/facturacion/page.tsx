@@ -752,13 +752,34 @@ export default function FacturacionPage() {
     }));
   };
 
+  const latestDailySyncDate = useMemo(() => {
+    let maxDate: string | null = null;
+    Object.values(seguimientoDiarioMap).forEach((item: any) => {
+      if (item?.fecha && (!maxDate || item.fecha > maxDate)) {
+        maxDate = item.fecha;
+      }
+    });
+    return maxDate;
+  }, [seguimientoDiarioMap]);
+
+  const formatShortDayMonth = (isoDate: string) => {
+    const [, mm, dd] = isoDate.split('-');
+    return dd && mm ? `${dd}/${mm}` : isoDate;
+  };
+
+  const getDaysInPeriod = (periodo: string) => {
+    const [yyyy, mm] = periodo.split('-').map(Number);
+    if (!yyyy || !mm) return 30;
+    return new Date(yyyy, mm, 0).getDate();
+  };
+
   // KPIs superiores consolidados
   const kpiHighlights = useMemo(() => {
     const { chartDataset, countriesData, globalCurrency } = processedData;
     if (!chartDataset || chartDataset.length === 0) return null;
 
-    // Buscar último mes con facturación real (hasta Octubre 2026 cerrado)
-    const realMonths = chartDataset.filter(r => r.periodo <= '2026-10-01');
+    // Buscar último mes cerrado previo al mes corriente
+    const realMonths = chartDataset.filter(r => r.periodo < currentPeriodoMes);
     const latestMonth = realMonths.length > 0 ? realMonths[realMonths.length - 1] : chartDataset[chartDataset.length - 1];
 
     // País con mayor facturación acumulada
@@ -792,7 +813,7 @@ export default function FacturacionPage() {
         ? (COUNTRY_CONFIG[selectedCountryFilter]?.defaultCurrency || 'USD')
         : globalCurrency
     };
-  }, [processedData, currencyView, selectedCountryFilter]);
+  }, [processedData, currencyView, selectedCountryFilter, currentPeriodoMes]);
 
   // Tooltip personalizado para el gráfico
   const CustomTooltip = ({ active, payload, label }: any) => {
@@ -1307,13 +1328,17 @@ export default function FacturacionPage() {
                 </th>
                 {visiblePeriodos.map((p) => {
                   const isProj = projectedPeriods.has(p);
+                  const isCurrentLiveMonth = p === currentPeriodoMes && Boolean(latestDailySyncDate);
                   return (
                     <th key={p} scope="col" className={`px-4 py-3 font-bold text-right whitespace-nowrap min-w-[140px] border-l border-b border-slate-200 sticky top-0 z-20 ${isProj ? 'bg-orange-50/95 text-orange-950' : 'bg-slate-100 text-slate-700'}`}>
                       <div className="flex flex-col items-end">
                         <span>{formatMonthStr(p)}</span>
                         {isProj && (
-                          <span className="text-[9px] text-orange-600 font-extrabold uppercase tracking-wider">
-                            *PROY
+                          <span
+                            className="text-[9px] text-orange-600 font-extrabold uppercase tracking-wider"
+                            title={isCurrentLiveMonth && latestDailySyncDate ? `Proyección diaria API actualizada al ${formatShortDayMonth(latestDailySyncDate)}` : undefined}
+                          >
+                            {isCurrentLiveMonth && latestDailySyncDate ? `⚡ PROY • ${formatShortDayMonth(latestDailySyncDate)}` : '*PROY'}
                           </span>
                         )}
                       </div>
@@ -1573,7 +1598,7 @@ export default function FacturacionPage() {
                                             <span className="text-[8px] font-bold uppercase shrink-0">
                                               {cellData?.seguimientoDiario ? (
                                                 <span
-                                                  title={`⚡ Proyección Dinámica en Vivo (API Mercado Libre)\n• Ritmo real al día ${cellData.seguimientoDiario.dias_transcurridos} de 30: ${formatMoney(convertCurrency(cellData.seguimientoDiario.facturacion_acumulada_mes, row.monedaOrigen, row.monedaDisplay, p), row.monedaDisplay)}\n• Promedio diario: ${formatMoney(convertCurrency(cellData.seguimientoDiario.promedio_diario, row.monedaOrigen, row.monedaDisplay, p), row.monedaDisplay)} / día\n• Proyección extrapolada a fin de mes: ${formatMoney(val, row.monedaDisplay)}`}
+                                                  title={`⚡ Proyección Dinámica Diaria (API Mercado Libre)\n• Actualizado al: ${formatShortDayMonth(cellData.seguimientoDiario.fecha)}\n• Ritmo real al día ${cellData.seguimientoDiario.dias_transcurridos} de ${getDaysInPeriod(p)}: ${formatMoney(convertCurrency(cellData.seguimientoDiario.facturacion_acumulada_mes, row.monedaOrigen, row.monedaDisplay, p), row.monedaDisplay)}\n• Promedio diario: ${formatMoney(convertCurrency(cellData.seguimientoDiario.promedio_diario, row.monedaOrigen, row.monedaDisplay, p), row.monedaDisplay)} / día\n• Proyección extrapolada a fin de mes: ${formatMoney(val, row.monedaDisplay)}`}
                                                   className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-orange-100 text-orange-800 border border-orange-200 cursor-help hover:bg-orange-200 transition-colors"
                                                 >
                                                   ⚡*PROY

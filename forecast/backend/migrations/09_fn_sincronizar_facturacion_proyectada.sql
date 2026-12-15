@@ -16,6 +16,8 @@ DECLARE
     v_actualizados INT := 0;
     v_res jsonb;
 BEGIN
+    SET LOCAL statement_timeout = '60s';
+
     -- Determinar el primer día del mes actual según huso horario de Argentina (ART = UTC-3)
     v_inicio_mes := DATE_TRUNC('month', (CURRENT_TIMESTAMP AT TIME ZONE 'America/Argentina/Buenos_Aires'))::DATE;
 
@@ -28,6 +30,8 @@ BEGIN
             fecha
         FROM public.seguimiento_diario_proyecciones
         WHERE fecha >= v_inicio_mes
+          AND fecha < (v_inicio_mes + INTERVAL '1 month')::DATE
+          AND proyeccion_fin_mes IS NOT NULL
         ORDER BY seller_id, fecha DESC
     ),
     prev_fact AS (
