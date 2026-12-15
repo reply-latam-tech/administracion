@@ -24,6 +24,8 @@ import {
 import CountryFlag from "@/components/CountryFlag";
 import TableExportButton from "@/components/TableExportButton";
 import { convertCurrency } from "@/lib/exchangeRates";
+import { useCurrentGmv } from "@/lib/useCurrentGmv";
+import CurrentGmvNotice from "@/components/CurrentGmvNotice";
 import { useExchangeRates } from "@/context/ExchangeRateContext";
 import { ExportData } from "@/lib/exportUtils";
 import PeriodFilterSelector from "@/components/PeriodFilterSelector";
@@ -99,6 +101,7 @@ interface InverseResult {
 
 export default function MetasPage() {
   const { rates } = useExchangeRates();
+  const { period: currentPeriod, bySeller: dailyGmv, closedBySeller, error: gmvError } = useCurrentGmv();
   const [loading, setLoading] = useState(true);
   const [sellers, setSellers] = useState<any[]>([]);
   const [liquidaciones, setLiquidaciones] = useState<any[]>([]);
@@ -259,28 +262,54 @@ export default function MetasPage() {
     }
 
     const pSet = new Set<string>();
-    const pStatusMap: Record<string, string> = {};
+    const factMap: Record<string, { valor: number; estado?: string }> = {};
 
     liquidaciones.forEach((l) => {
       pSet.add(l.periodo);
-      if (l.estado) {
-        pStatusMap[l.periodo] = l.estado;
-      }
     });
+
+    facturacionReal.forEach((f) => {
+      pSet.add(f.periodo);
+      factMap[`${f.seller_id}_${f.periodo}`] = {
+        valor: Number(f.valor_facturado) || 0,
+        estado: f.estado
+      };
+    });
+
+    if (Object.keys(dailyGmv).length > 0 || Object.keys(closedBySeller).length > 0) {
+      pSet.add(currentPeriod);
+    }
 
     const sortedP = Array.from(pSet).sort();
 
-    // Map de facturación bruta por seller y periodo: { [sellerId_periodo]: valor_facturado }
+    // Map de facturación bruta por seller y periodo (incorporando cierre o proyección diaria en vivo para el mes corriente)
     const ventaBrutaMap: Record<string, number> = {};
-    facturacionReal.forEach((f) => {
-      ventaBrutaMap[`${f.seller_id}_${f.periodo}`] = Number(f.valor_facturado) || 0;
+    Object.entries(factMap).forEach(([k, info]) => {
+      ventaBrutaMap[k] = info.valor;
+    });
+    Object.entries(closedBySeller).forEach(([sId, val]) => {
+      ventaBrutaMap[`${sId}_${currentPeriod}`] = val;
+    });
+    Object.entries(dailyGmv).forEach(([sId, seg]) => {
+      if (seg?.proyeccion_fin_mes == null) return;
+      if (closedBySeller[sId] != null) return;
+      const existingFact = factMap[`${sId}_${currentPeriod}`];
+      if (existingFact?.estado === 'REAL') return;
+      ventaBrutaMap[`${sId}_${currentPeriod}`] = Math.round(Number(seg.proyeccion_fin_mes));
+    });
+
+    const pCounts: Record<string, { real: number; proj: number }> = {};
+    sortedP.forEach((p) => {
+      pCounts[p] = { real: 0, proj: 0 };
     });
 
     // Mapear matriz por seller
     const matrix = sellers.map((s) => {
       const sId = String(s.id_seller);
+      const countryCode = getCountryCode(s);
+      const moneda = (s.moneda || COUNTRY_CONFIG[countryCode]?.defaultCurrency || "ARS").toUpperCase();
       const liqsOfSeller = liquidaciones.filter((l) => String(l.seller_id) === sId);
-      
+
       const monthsData: Record<string, {
         estado: "REAL" | "PROYECTADO";
         originalFee: number;
@@ -290,18 +319,43 @@ export default function MetasPage() {
 
       sortedP.forEach((p, idx) => {
         const found = liqsOfSeller.find((l) => l.periodo === p);
-        const isProjectedPeriod = p >= "2026-11-01";
-        const estado = (found?.estado as any) || (isProjectedPeriod ? "PROYECTADO" : "REAL");
-        
+        const factInfo = factMap[`${sId}_${p}`];
+        const isClosedCurrent = p === currentPeriod && closedBySeller[sId] != null;
+        const rawEstado = isClosedCurrent
+          ? "REAL"
+          : (factInfo?.estado || found?.estado || (p >= currentPeriod ? "PROYECTADO" : "REAL"));
+        const estado: "REAL" | "PROYECTADO" = rawEstado === "REAL" ? "REAL" : "PROYECTADO";
+
+        if (found || factInfo || (p === currentPeriod && dailyGmv[sId])) {
+          if (estado === "REAL") pCounts[p].real++;
+          else pCounts[p].proj++;
+        }
+
         let originalFee = 0;
         let currentVenta = 0;
+        const live = p === currentPeriod && estado === "PROYECTADO" ? dailyGmv[sId] : undefined;
 
         if (sId === "430009374") {
           // Soda Stream ML: Reply factura el 50% de atención al cliente sobre el fee de Mercado Libre
+          currentVenta = ventaBrutaMap[`${sId}_${p}`] ?? found?.valor_facturado ?? 0;
           originalFee = found?.subtotal_mercado_libre
             ? Number((Number(found.subtotal_mercado_libre) / 2).toFixed(2))
             : 0;
-          currentVenta = ventaBrutaMap[`${sId}_${p}`] || found?.valor_facturado || 0;
+          if (live?.proyeccion_fin_mes != null) {
+            const tiers = escalas.filter((e) => String(e.seller_id) === sId && e.periodo === p);
+            const scaleCurrency = tiers[0]?.moneda || live.currency_id || moneda;
+            const baseGmv = convertCurrency(currentVenta, live.currency_id || moneda, scaleCurrency, p);
+            const percentage = tiers
+              .filter((t) => t.tipo_cargo === "PORCENTUAL" && t.moneda === tiers[0]?.moneda)
+              .sort((a, b) => Number(b.monto_objetivo) - Number(a.monto_objetivo))
+              .find((t) => baseGmv >= Number(t.monto_objetivo));
+            const minimum = tiers.find((t) => t.tipo_cargo === "MINIMO" && t.moneda === tiers[0]?.moneda);
+            if (percentage || minimum) {
+              const feeScale = percentage ? baseGmv * Number(percentage.alicuota) : Number(minimum!.monto_objetivo);
+              const mlFee = convertCurrency(feeScale, scaleCurrency, moneda, p);
+              originalFee = Number((mlFee / 2).toFixed(2));
+            }
+          }
         } else if (sId === "978681369") {
           // Soda Stream Web: Honorario según sesiones web
           const sesPeriodo = sodaMetricas[p] || 0;
@@ -314,7 +368,7 @@ export default function MetasPage() {
             const webEscalas = escalas
               .filter((e) => String(e.seller_id) === "978681369" && e.periodo === p)
               .sort((a, b) => Number(a.alicuota) - Number(b.alicuota));
-            
+
             const minEsc = webEscalas.find((e) => e.tipo_cargo === "MINIMO");
             const sesTiers = webEscalas.filter((e) => e.tipo_cargo === "SESIONES");
             let applied = minEsc;
@@ -327,12 +381,26 @@ export default function MetasPage() {
             originalFee = applied ? Number(Number(applied.monto_objetivo).toFixed(2)) : 0;
           }
         } else {
-          originalFee = found?.subtotal_mercado_libre 
-            ? Number(Number(found.subtotal_mercado_libre).toFixed(2)) 
+          currentVenta = ventaBrutaMap[`${sId}_${p}`] ?? found?.valor_facturado ?? 0;
+          originalFee = found?.subtotal_mercado_libre
+            ? Number(Number(found.subtotal_mercado_libre).toFixed(2))
             : 0;
-          currentVenta = ventaBrutaMap[`${sId}_${p}`] || found?.valor_facturado || 0;
+          if (live?.proyeccion_fin_mes != null) {
+            const tiers = escalas.filter((e) => String(e.seller_id) === sId && e.periodo === p);
+            const scaleCurrency = tiers[0]?.moneda || live.currency_id || moneda;
+            const baseGmv = convertCurrency(currentVenta, live.currency_id || moneda, scaleCurrency, p);
+            const percentage = tiers
+              .filter((t) => t.tipo_cargo === "PORCENTUAL" && t.moneda === tiers[0]?.moneda)
+              .sort((a, b) => Number(b.monto_objetivo) - Number(a.monto_objetivo))
+              .find((t) => baseGmv >= Number(t.monto_objetivo));
+            const minimum = tiers.find((t) => t.tipo_cargo === "MINIMO" && t.moneda === tiers[0]?.moneda);
+            if (percentage || minimum) {
+              const feeScale = percentage ? baseGmv * Number(percentage.alicuota) : Number(minimum!.monto_objetivo);
+              originalFee = Number(convertCurrency(feeScale, scaleCurrency, moneda, p).toFixed(2));
+            }
+          }
         }
-        
+
         // Venta / Métrica del mes anterior
         const prevPeriodo = idx > 0 ? sortedP[idx - 1] : null;
         let previousVentaBruta = 0;
@@ -352,9 +420,6 @@ export default function MetasPage() {
         };
       });
 
-      const countryCode = getCountryCode(s);
-      const moneda = (s.moneda || COUNTRY_CONFIG[countryCode]?.defaultCurrency || "ARS").toUpperCase();
-
       return {
         sellerId: sId,
         sellerName: s.nombre_seller,
@@ -365,12 +430,21 @@ export default function MetasPage() {
       };
     });
 
+    const pStatusMap: Record<string, "REAL" | "PROYECTADO" | "PARCIAL"> = {};
+    sortedP.forEach((p) => {
+      const { real, proj } = pCounts[p];
+      if (real > 0 && proj === 0) pStatusMap[p] = "REAL";
+      else if (proj > 0 && real === 0) pStatusMap[p] = "PROYECTADO";
+      else if (real > 0 && proj > 0) pStatusMap[p] = "PARCIAL";
+      else pStatusMap[p] = p >= currentPeriod ? "PROYECTADO" : "REAL";
+    });
+
     return {
       allPeriodos: sortedP,
       periodosMap: pStatusMap,
       sellersMatrix: matrix
     };
-  }, [liquidaciones, sellers, facturacionReal, sodaMetricas, escalas]);
+  }, [liquidaciones, sellers, facturacionReal, sodaMetricas, escalas, currentPeriod, dailyGmv, closedBySeller, rates]);
 
   const visiblePeriodos = useMemo(() => {
     return filterPeriodosList(allPeriodos, periodFilter, range24M);
@@ -647,7 +721,10 @@ export default function MetasPage() {
   }, [sellersMatrix]);
 
   const handleSelectSellerRow = (sellerId: string, sellerName: string) => {
-    const currentPeriodo = selectedCell?.periodo || allPeriodos.find((p) => p >= "2026-11-01") || allPeriodos[allPeriodos.length - 1];
+    const currentPeriodo = selectedCell?.periodo
+      || allPeriodos.find((p) => p >= currentPeriod)
+      || allPeriodos.find((p) => periodosMap[p] !== "REAL")
+      || allPeriodos[allPeriodos.length - 1];
     setSelectedCell({
       sellerId,
       periodo: currentPeriodo,
@@ -670,8 +747,10 @@ export default function MetasPage() {
   // Selección automática de celda por defecto si no hay ninguna seleccionada
   useEffect(() => {
     if (!selectedCell && filteredMatrix.length > 0) {
-      // Buscar el primer mes proyectado (2026-11-01)
-      const firstProy = allPeriodos.find((p) => p >= "2026-11-01") || allPeriodos[allPeriodos.length - 1];
+      // Buscar el mes corriente o el primer mes proyectado dinámicamente
+      const firstProy = allPeriodos.find((p) => p >= currentPeriod)
+        || allPeriodos.find((p) => periodosMap[p] !== "REAL")
+        || allPeriodos[allPeriodos.length - 1];
       if (firstProy) {
         setSelectedCell({
           sellerId: filteredMatrix[0].sellerId,
@@ -681,7 +760,7 @@ export default function MetasPage() {
         });
       }
     }
-  }, [filteredMatrix, allPeriodos, selectedCell]);
+  }, [filteredMatrix, allPeriodos, periodosMap, currentPeriod, selectedCell]);
 
   // Datos para el gráfico cartesiano de la celda activa
   const inspectionData = useMemo(() => {
@@ -735,8 +814,10 @@ export default function MetasPage() {
 
     // 1. Obtener períodos reales cerrados previos al período proyectado
     const realPeriodsBefore = allPeriodos.filter((p) => {
-      const isProj = periodosMap[p] === "PROYECTADO" || p >= "2026-11-01";
-      return !isProj && p < periodo;
+      if (p >= periodo) return false;
+      const cellEstado = sellerRow.monthsData[p]?.estado;
+      if (cellEstado) return cellEstado === "REAL";
+      return periodosMap[p] === "REAL";
     });
 
     // 2. Último mes real cerrado con datos para este seller
@@ -1025,7 +1106,10 @@ export default function MetasPage() {
     let simulatedTotal = 0;
     let modifiedCount = 0;
 
-    const targetPeriodo = selectedCell?.periodo || allPeriodos.find((p) => p >= "2026-11-01") || "2026-11-01";
+    const targetPeriodo = selectedCell?.periodo
+      || allPeriodos.find((p) => p >= currentPeriod)
+      || allPeriodos.find((p) => periodosMap[p] !== "REAL")
+      || currentPeriod;
 
     sellersMatrix.forEach((s) => {
       if (selectedCountryFilter !== "ALL" && s.countryCode !== selectedCountryFilter) return;
@@ -1096,7 +1180,7 @@ export default function MetasPage() {
       'ID Seller',
       'País',
       'Moneda',
-      ...visiblePeriodos.map(p => `${formatMonthStr(p)} (${p >= '2026-11-01' ? 'PROY' : 'REAL'})`)
+      ...visiblePeriodos.map(p => `${formatMonthStr(p)} (${periodosMap[p] === 'REAL' ? 'REAL' : periodosMap[p] === 'PARCIAL' ? 'PARCIAL' : 'PROY'})`)
     ];
 
     const rows = filteredMatrix.map(row => [
@@ -1123,6 +1207,7 @@ export default function MetasPage() {
 
   return (
     <div className="space-y-6 pb-16 w-full h-full flex flex-col">
+      <CurrentGmvNotice error={gmvError} />
       {/* 1. Header y KPIs Consolidados */}
       <div className="bg-white p-6 rounded-xl border border-slate-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div>
@@ -1362,13 +1447,19 @@ export default function MetasPage() {
                   Seller / Cliente
                 </th>
                 {visiblePeriodos.map((p) => {
-                  const isProjected = p >= "2026-11-01";
+                  const colStatus = periodosMap[p] || (p >= currentPeriod ? "PROYECTADO" : "REAL");
+                  const isProjected = colStatus === "PROYECTADO";
+                  const isPartial = colStatus === "PARCIAL";
                   return (
                     <th 
                       key={p} 
                       scope="col" 
                       className={`px-3 py-3 font-bold text-center min-w-[170px] border-l border-b border-slate-200 sticky top-0 z-20 ${
-                        isProjected ? "bg-orange-50/95 text-[#ff5100]" : "bg-slate-100 text-slate-700"
+                        isProjected
+                          ? "bg-orange-50/95 text-[#ff5100]"
+                          : isPartial
+                            ? "bg-amber-50/95 text-amber-800"
+                            : "bg-slate-100 text-slate-700"
                       }`}
                     >
                       <div className="flex flex-col items-center gap-0.5">
@@ -1376,9 +1467,11 @@ export default function MetasPage() {
                         <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full ${
                           isProjected 
                             ? "bg-[#ff5100]/10 text-[#ff5100] border border-[#ff5100]/20" 
-                            : "bg-slate-200/80 text-slate-500"
+                            : isPartial
+                              ? "bg-amber-100 text-amber-800 border border-amber-200"
+                              : "bg-slate-200/80 text-slate-500"
                         }`}>
-                          {isProjected ? "PROYECTADO" : "REAL"}
+                          {colStatus}
                         </span>
                       </div>
                     </th>
@@ -1443,7 +1536,7 @@ export default function MetasPage() {
                     {/* Columnas Mensuales */}
                     {visiblePeriodos.map((p) => {
                       const cell = row.monthsData[p];
-                      const isProjected = p >= "2026-11-01";
+                      const isProjected = cell ? cell.estado === "PROYECTADO" : p >= currentPeriod;
                       const key = `${row.sellerId}_${p}`;
                       const isSimulated = simulatedFees[key] !== undefined;
                       const currentFee = isSimulated ? simulatedFees[key] : (cell?.originalFee || 0);
