@@ -877,6 +877,19 @@ function MetasFacturacionContent({ directorySellerId }: { directorySellerId?: st
       let extraFactUsd: number | undefined = undefined;
       let extraFeeUsd: number | undefined = undefined;
 
+      // Soporte para cuentas de Chile (Newsan Chile) - Cobro en USD sin IVA (normalizar moneda antes de calcular liveService)
+      if (meta.code === 'CL' || cCode === 'CL') {
+        rowCurrency = 'USD';
+        ivaVal = 0;
+      }
+
+      // Soporte para cuentas de México (Evacol México / Natura México) - Cobro en USD/MXN sin IVA
+      if (meta.code === 'MX' || cCode === 'MX') {
+        rowCurrency = row.moneda || 'USD';
+        ivaVal = 0;
+        totalVal = subtotalVal;
+      }
+
       const live = row.periodo === currentPeriod && row.estado === 'PROYECTADO' ? dailyGmv[sId] : undefined;
       let liveService: number | undefined;
       if (live?.proyeccion_fin_mes != null) {
@@ -893,19 +906,6 @@ function MetasFacturacionContent({ directorySellerId }: { directorySellerId?: st
           montoServicio = liveService;
           feeVal = percentage ? Number(percentage.alicuota) : 'MÍNIMO';
         }
-      }
-
-      // Soporte para cuentas de Chile (Newsan Chile) - Cobro en USD sin IVA
-      if (meta.code === 'CL' || cCode === 'CL') {
-        rowCurrency = 'USD';
-        ivaVal = 0;
-      }
-
-      // Soporte para cuentas de México (Evacol México / Natura México) - Cobro en USD/MXN sin IVA
-      if (meta.code === 'MX' || cCode === 'MX') {
-        rowCurrency = row.moneda || 'USD';
-        ivaVal = 0;
-        totalVal = subtotalVal;
       }
 
       // Soporte para cuentas con escala en USD (Natura Colombia - seller_id 941943480 / 2451996780)
