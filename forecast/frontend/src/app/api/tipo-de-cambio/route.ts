@@ -54,7 +54,7 @@ function computePeriodEstado(row: TipoCambioRow): PeriodEstado {
   return 'PARCIAL';
 }
 
-// 46 Períodos Base Oficiales (2024-01 a 2027-10)
+// 47 Períodos Base Oficiales (2024-01 a 2027-11)
 const BASE_RATES: TipoCambioRow[] = [
   // 2024 Reales
   { periodo: '2024-01-01', ars: null,    mxn: 17.16, pen: null, clp: null,   cop: null,    moneda_base: 'USD', estado: 'REAL' },
@@ -106,6 +106,7 @@ const BASE_RATES: TipoCambioRow[] = [
   { periodo: '2027-08-01', ars: 1845.00, mxn: 18.82, pen: 3.41, clp: 1014.00, cop: 3485.00, moneda_base: 'USD', estado: 'PROYECTADO' },
   { periodo: '2027-09-01', ars: 1870.00, mxn: 18.90, pen: 3.42, clp: 1018.00, cop: 3500.00, moneda_base: 'USD', estado: 'PROYECTADO' },
   { periodo: '2027-10-01', ars: 1895.00, mxn: 18.97, pen: 3.43, clp: 1022.00, cop: 3515.00, moneda_base: 'USD', estado: 'PROYECTADO' },
+  { periodo: '2027-11-01', ars: 1920.00, mxn: 19.04, pen: 3.44, clp: 1026.00, cop: 3530.00, moneda_base: 'USD', estado: 'PROYECTADO' },
 ];
 
 export async function GET() {
@@ -119,6 +120,46 @@ export async function GET() {
     });
     let isFromDedicatedTable = false;
     let auditList: AuditEntry[] = [];
+
+    // 0. Sincronizar horizonte máximo con public.inflacion (si inflacion tiene meses futuros más allá de BASE_RATES)
+    try {
+      const { data: maxInfRows } = await supabaseAdmin
+        .from('inflacion')
+        .select('periodo')
+        .order('periodo', { ascending: false })
+        .limit(1);
+
+      const maxInfPeriod = maxInfRows?.[0]?.periodo;
+      if (maxInfPeriod && liveRows.length > 0) {
+        let lastRow = liveRows[liveRows.length - 1];
+        while (lastRow.periodo < maxInfPeriod) {
+          const [y, m] = lastRow.periodo.split('-').map(Number);
+          const nextY = m === 12 ? y + 1 : y;
+          const nextM = m === 12 ? 1 : m + 1;
+          const nextP = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
+          const prevRow = liveRows.length >= 2 ? liveRows[liveRows.length - 2] : null;
+          const step = (k: CurrencyKey, fallback: number) => {
+            const cur = lastRow[k] ?? 0;
+            const prev = prevRow?.[k];
+            const delta = prev != null ? cur - prev : fallback;
+            return Number((cur + delta).toFixed(2));
+          };
+          const extRow: TipoCambioRow = {
+            periodo: nextP,
+            ars: step('ars', 25),
+            mxn: step('mxn', 0.07),
+            pen: step('pen', 0.01),
+            clp: step('clp', 4),
+            cop: step('cop', 15),
+            moneda_base: 'USD',
+            estado: 'PROYECTADO',
+            estados_moneda: makeUniformStates('PROYECTADO')
+          };
+          liveRows.push(extRow);
+          lastRow = extRow;
+        }
+      }
+    } catch {}
 
     // 1. Intentar consultar tabla dedicada tipo_de_cambio
     try {

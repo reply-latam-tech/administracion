@@ -21,7 +21,7 @@ export interface ExchangeRateRow {
   updated_at?: string;
 }
 
-// Matriz oficial histórica (2024 a 2027-10)
+// Matriz oficial histórica (2024 a 2027-11)
 export const EXCHANGE_RATES: ExchangeRateRow[] = [
   // 2024
   { periodo: '2024-01-01', ars: null,    cop: null,    clp: null,    mxn: 17.16, pen: null, usd: 1.0, estado: 'REAL' },
@@ -76,6 +76,7 @@ export const EXCHANGE_RATES: ExchangeRateRow[] = [
   { periodo: '2027-08-01', ars: 1845.0, cop: 3485.0, clp: 1014.0, mxn: 18.82, pen: 3.41, usd: 1.0, estado: 'PROYECTADO' },
   { periodo: '2027-09-01', ars: 1870.0, cop: 3500.0, clp: 1018.0, mxn: 18.90, pen: 3.42, usd: 1.0, estado: 'PROYECTADO' },
   { periodo: '2027-10-01', ars: 1895.0, cop: 3515.0, clp: 1022.0, mxn: 18.97, pen: 3.43, usd: 1.0, estado: 'PROYECTADO' },
+  { periodo: '2027-11-01', ars: 1920.0, cop: 3530.0, clp: 1026.0, mxn: 19.04, pen: 3.44, usd: 1.0, estado: 'PROYECTADO' },
 ];
 
 const rateMapByPeriod = new Map<string, ExchangeRateRow>();
