@@ -125,11 +125,16 @@ async function saveDaily12MSnapshot({ fechaCorte, currentPeriod, sellers }) {
     const endPeriod = addMonths(currentPeriod, 11); // T0..T+11 = 12 meses
     console.log(`\n4. Guardando snapshot diario 12M (${currentPeriod} .. ${endPeriod}) para fecha ${fechaCorte}...`);
 
-    // Detectar sellers con API (que tengan filas en seguimiento_diario_proyecciones en el mes corriente)
-    const apiRows = await fetchJson(
-        `seguimiento_diario_proyecciones?select=seller_id&fecha=gte.${currentPeriod}&limit=2000`
-    ).catch(() => []);
-    const apiSellerIds = new Set(apiRows.map(r => Number(r.seller_id)));
+    // Detectar sellers con API consultando la tabla base 'ordenes' (1 fila reciente por seller, rápido y sin timeout)
+    const prevMonth = addMonths(currentPeriod, -1);
+    const apiSellerIds = new Set();
+    await Promise.all(sellers.map(async (s) => {
+        const sid = Number(s.id_seller);
+        try {
+            const r = await fetchJson(`ordenes?seller_id=eq.${sid}&date_created=gte.${prevMonth}&select=seller_id&limit=1`);
+            if (Array.isArray(r) && r.length > 0) apiSellerIds.add(sid);
+        } catch (_) {}
+    }));
 
     const factRows = await fetchJson(
         `facturacion?select=seller_id,periodo,valor_facturado,estado&periodo=gte.${currentPeriod}&periodo=lte.${endPeriod}&limit=5000`
