@@ -24,6 +24,6 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          # Navegamos al directorio del script y lo ejecutamos
           cd forecast/poc_api
           node sync_daily_all.js
+          node rebalance_monthly_forecast.js
