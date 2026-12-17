@@ -32,6 +32,7 @@ import TableExportButton from "@/components/TableExportButton";
 import { ExportData } from "@/lib/exportUtils";
 import { useAuth, OWNER_EMAIL } from "@/context/AuthContext";
 import CountryFlag from "@/components/CountryFlag";
+import Auditoria12MPanel from "@/components/Auditoria12MPanel";
 
 interface ConvergencePoint {
   day: number;
@@ -114,6 +115,7 @@ export default function AuditoriaProyeccionesPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [snapshotLoading, setSnapshotLoading] = useState(false);
   const [snapshotSuccess, setSnapshotSuccess] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"evolucion_12m" | "convergencia">("evolucion_12m");
 
   // Datos provenientes de la API
   const [availableMonths, setAvailableMonths] = useState<string[]>(["2026-10", "2026-09", "2026-08"]);
@@ -455,8 +457,9 @@ export default function AuditoriaProyeccionesPage() {
           </div>
         </div>
 
-        {/* Acciones y Selectores */}
-        <div className="flex items-center gap-2 flex-wrap">
+        {/* Acciones y Selectores (solo para pestaña histórica) */}
+        {activeTab === "convergencia" && (
+          <div className="flex items-center gap-2 flex-wrap">
           {/* Selector de Mes */}
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs">
             <Calendar size={13} className="text-slate-500" />
@@ -494,8 +497,40 @@ export default function AuditoriaProyeccionesPage() {
           >
             <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
           </button>
-        </div>
+          </div>
+        )}
       </div>
+
+      {/* Selector de Pestañas */}
+      <div className="flex items-center gap-2 bg-white p-1.5 rounded-2xl border border-slate-200/90 shadow-2xs w-fit">
+        <button
+          onClick={() => setActiveTab("evolucion_12m")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            activeTab === "evolucion_12m"
+              ? "bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <Activity size={14} />
+          <span>Evolución Diaria 12M & Desvíos</span>
+        </button>
+        <button
+          onClick={() => setActiveTab("convergencia")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+            activeTab === "convergencia"
+              ? "bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-xs"
+              : "text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <Target size={14} />
+          <span>Calidad de Cierre & Convergencia (Histórico)</span>
+        </button>
+      </div>
+
+      {activeTab === "evolucion_12m" ? (
+        <Auditoria12MPanel />
+      ) : (
+        <>
 
       {/* Alerta de Éxito de Snapshot */}
       {snapshotSuccess && (
@@ -1030,6 +1065,8 @@ export default function AuditoriaProyeccionesPage() {
           </table>
         </div>
       </div>
+        </>
+      )}
 
     </div>
   );
