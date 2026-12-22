@@ -815,6 +815,8 @@ function MetasFacturacionContent({ directorySellerId }: { directorySellerId?: st
 
     rawLiquidaciones.forEach((row: any) => {
       const sId = String(row.seller_id);
+      // Soda Stream Web (978681369) se consolida dentro de Soda Stream (430009374)
+      if (sId === '978681369') return;
       let sName = row.nombre_seller;
       if (sId === '430009374') {
         sName = 'Soda Stream';
@@ -1555,6 +1557,22 @@ function MetasFacturacionContent({ directorySellerId }: { directorySellerId?: st
         totalVal = Math.round((subtotalVal + ivaVal) * 100) / 100;
       }
 
+      // 6.B Regla comercial oficial para Newsan (Tienda Web - seller_id 989595440):
+      // Sesiones (con mínimo garantizado) + Horas Extras
+      if (sId === '989595440') {
+        const q = newsanMetricas[mKey]?.sesiones || 0;
+        const hs = newsanMetricas[mKey]?.horas || 0;
+        const tar = getNewsanWebTarifas(mKey);
+        const montoSes = Math.max(q * tar.valorSesion, tar.minGarantizado);
+        const montoHs = hs * tar.valorHora;
+        montoServicio = Math.round((montoSes + montoHs) * 100) / 100;
+        botmakerVal = 0;
+        descuentoVal = 0;
+        subtotalVal = montoServicio;
+        ivaVal = Math.round(subtotalVal * 0.21 * 100) / 100;
+        totalVal = Math.round((subtotalVal + ivaVal) * 100) / 100;
+      }
+
       // 7. Regla comercial oficial para Soda Stream Argentina (seller_id 430009374 - Soda Stream ML + Web + Botmaker):
       // Factura unificada Reply: 50% Fee ML + Fee Atención Web (por sesiones) + Botmaker
       const isSodaStream = sId === '430009374' || sName.toLowerCase().includes('soda stream');
@@ -1840,7 +1858,7 @@ function MetasFacturacionContent({ directorySellerId }: { directorySellerId?: st
     };
 
     return countriesMap;
-  }, [rawLiquidaciones, sellersMap, currencyView, newsanSubAccounts, newsanEscalas, jansportEscalas, monthsList, axoCredits, sodaEscalas, sodaMetricas, currentPeriod, dailyGmv, currentScales]);
+  }, [rawLiquidaciones, sellersMap, currencyView, newsanSubAccounts, newsanEscalas, newsanMetricas, jansportEscalas, monthsList, axoCredits, sodaEscalas, sodaMetricas, currentPeriod, dailyGmv, currentScales]);
 
   // Obtener el cliente seleccionado si existe
   const selectedSellerObj = useMemo(() => {
