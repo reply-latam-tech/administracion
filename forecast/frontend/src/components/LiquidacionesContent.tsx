@@ -2217,14 +2217,40 @@ function MetasFacturacionContent({ directorySellerId }: { directorySellerId?: st
     ];
 
     const rows: (string | number)[][] = [];
+    const hasSodaMain = allSellers.some(s => s.id === '430009374');
 
     allSellers.forEach(seller => {
-      rows.push([seller.name, seller.id, 'Facturación Bruta (GMV)', ...filteredMonths.map(m => seller.months[m.key]?.facturacion ?? 0)]);
-      rows.push([seller.name, seller.id, 'Honorario Servicio (Fee)', ...filteredMonths.map(m => seller.months[m.key]?.montoServicio ?? 0)]);
-      rows.push([seller.name, seller.id, 'Botmaker', ...filteredMonths.map(m => seller.months[m.key]?.botmaker ?? 0)]);
-      rows.push([seller.name, seller.id, 'Subtotal Neto (Ingreso Reply)', ...filteredMonths.map(m => seller.months[m.key]?.subtotal ?? 0)]);
-      rows.push([seller.name, seller.id, 'IVA', ...filteredMonths.map(m => seller.months[m.key]?.iva ?? 0)]);
-      rows.push([seller.name, seller.id, 'Total Liquidado', ...filteredMonths.map(m => seller.months[m.key]?.total ?? 0)]);
+      // Evitar duplicar Soda Stream Web (978681369) cuando ya está consolidado en Soda Stream (430009374)
+      if (seller.id === '978681369' && hasSodaMain) return;
+
+      const isNewsanWeb = seller.id === '989595440';
+      const displayName = seller.id === '430009374' ? 'Soda Stream (Consolidado)' : seller.name;
+
+      const getMonthField = (mKey: string, field: 'facturacion' | 'montoServicio' | 'botmaker' | 'subtotal' | 'iva' | 'total') => {
+        if (isNewsanWeb) {
+          const q = newsanMetricas[mKey]?.sesiones || 0;
+          const hs = newsanMetricas[mKey]?.horas || 0;
+          const tar = getNewsanWebTarifas(mKey);
+          const montoSes = Math.max(q * tar.valorSesion, tar.minGarantizado);
+          const montoHs = hs * tar.valorHora;
+          const sub = Math.round((montoSes + montoHs) * 100) / 100;
+          const iva = Math.round(sub * 0.21 * 100) / 100;
+          const tot = Math.round((sub + iva) * 100) / 100;
+          if (field === 'facturacion') return 0;
+          if (field === 'botmaker') return 0;
+          if (field === 'montoServicio' || field === 'subtotal') return sub;
+          if (field === 'iva') return iva;
+          return tot;
+        }
+        return seller.months[mKey]?.[field] ?? 0;
+      };
+
+      rows.push([displayName, seller.id, 'Facturación Bruta (GMV)', ...filteredMonths.map(m => getMonthField(m.key, 'facturacion'))]);
+      rows.push([displayName, seller.id, 'Honorario Servicio (Fee)', ...filteredMonths.map(m => getMonthField(m.key, 'montoServicio'))]);
+      rows.push([displayName, seller.id, 'Botmaker', ...filteredMonths.map(m => getMonthField(m.key, 'botmaker'))]);
+      rows.push([displayName, seller.id, 'Subtotal Neto (Ingreso Reply)', ...filteredMonths.map(m => getMonthField(m.key, 'subtotal'))]);
+      rows.push([displayName, seller.id, 'IVA', ...filteredMonths.map(m => getMonthField(m.key, 'iva'))]);
+      rows.push([displayName, seller.id, 'Total Liquidado', ...filteredMonths.map(m => getMonthField(m.key, 'total'))]);
     });
 
     const dateStr = new Date().toISOString().slice(0, 10);
