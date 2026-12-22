@@ -2076,7 +2076,9 @@ function MetasFacturacionContent({ directorySellerId }: { directorySellerId?: st
         });
       } else if (selectedCountry === 'AR') {
         let hasNewsanARCalculated = false;
+        const hasSodaMainAR = sellers.some(x => x.id === '430009374');
         sellers.forEach(s => {
+          if (s.id === '978681369' && hasSodaMainAR) return;
           const isNewsan = s.name.toLowerCase().includes('newsan');
           if (isNewsan) {
             if (!hasNewsanARCalculated) {
